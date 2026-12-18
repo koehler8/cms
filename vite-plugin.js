@@ -530,6 +530,9 @@ export default function cmsPlugin(options = {}) {
   // These are resolved relative to the project cwd at config time
   let siteDir;
   let siteRoot; // project root — parent of siteDir
+  // Vite's root. The site root, except in cms-ssg-build's parallel mode,
+  // where each shard gets its own (see CMS_SSG_ROOT below).
+  let viteRoot;
   let frameworkRoot;
   let siteConfig;
   let baseLocale = 'en';
@@ -670,8 +673,21 @@ export default function cmsPlugin(options = {}) {
         ? siteDirOption
         : path.resolve(process.cwd(), siteDirOption);
       siteRoot = path.dirname(siteDir);
-      tempIndexPath = path.join(siteRoot, 'index.html');
-      tempEntryPath = path.join(siteRoot, ENTRY_FILENAME);
+      // cms-ssg-build runs shards in parallel only when each has its own Vite
+      // root (CMS_SSG_ROOT, an empty directory it creates per shard). Two
+      // things in a build are keyed to the root and would otherwise be shared
+      // by concurrent shards: the generated index.html + entry, which every
+      // build writes and deletes again in buildEnd, and vite-ssg's
+      // `<root>/.vite-ssg-temp`, which every vite-ssg build deletes WHOLE at
+      // its start and end (so one shard would delete another's server bundle
+      // mid-render). Everything else stays on the site: content and assets go
+      // through absolute aliases, publicDir and envDir are pinned to siteRoot,
+      // and the client outDir is absolute. Unset → root is siteRoot, as ever.
+      viteRoot = !isDevServer && process.env.CMS_SSG_ROOT
+        ? path.resolve(process.env.CMS_SSG_ROOT)
+        : siteRoot;
+      tempIndexPath = path.join(viteRoot, 'index.html');
+      tempEntryPath = path.join(viteRoot, ENTRY_FILENAME);
       variantCacheDir = computeVariantCacheDir(siteRoot, siteDir);
       variantManifestPath = path.join(variantCacheDir, '.manifest.json');
 
@@ -693,7 +709,8 @@ export default function cmsPlugin(options = {}) {
               `  (paths are resolved relative to the project root, ${siteRoot})`,
             );
           }
-          const rel = path.relative(siteRoot, abs).split(path.sep).join('/');
+          // Relative to where the generated entry is written (viteRoot).
+          const rel = path.relative(viteRoot, abs).split(path.sep).join('/');
           return rel.startsWith('.') ? rel : `./${rel}`;
         });
 
@@ -830,7 +847,10 @@ export default function cmsPlugin(options = {}) {
             ...discoverExtensionCjsDeps(extensionPackages, siteRoot),
           ],
         },
-        root: siteRoot,
+        root: viteRoot,
+        // A shard root holds only the generated entry, so .env files are
+        // still read from the site (Vite's envDir defaults to the root).
+        ...(viteRoot !== siteRoot ? { envDir: siteRoot } : {}),
         // Site repo's public dir contains generated favicon/logo/og-image.
         // The plugin mirrors framework public files into it during
         // configResolved so fonts, maps, etc. are also available.
@@ -843,7 +863,7 @@ export default function cmsPlugin(options = {}) {
           // SSR build sets its own temp outDir and then imports the server
           // bundle back from there, so overriding it would break that import.
           ...(process.env.CMS_SSG_OUTDIR && !(env?.isSsrBuild || userConfig?.build?.ssr)
-            ? { outDir: process.env.CMS_SSG_OUTDIR }
+            ? { outDir: path.resolve(siteRoot, process.env.CMS_SSG_OUTDIR) }
             : {}),
           rollupOptions: {
             input: tempIndexPath,
