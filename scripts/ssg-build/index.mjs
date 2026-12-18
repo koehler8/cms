@@ -13,9 +13,18 @@
  * independent of how large the site grows.
  *
  * Shards run sequentially by default: that gives the LOWEST peak memory (one
- * shard live at a time), which is the whole point. Parallelism would trade that
- * back for build speed and also races on the plugin's shared writes to the site
- * root, so it stays opt-in/experimental.
+ * shard live at a time), which is the whole point. `--concurrency N` trades
+ * memory back for speed (N shards live at once, so size --heap and N to the
+ * machine). It is safe because of two things it does that a plain parallel
+ * run would not:
+ *   - Each shard builds from its own Vite root (`.cms-ssg/root-<k>`, passed as
+ *     CMS_SSG_ROOT). vite-ssg deletes `<root>/.vite-ssg-temp` whole at the
+ *     start and end of every build, and the plugin writes and deletes
+ *     index.html + its entry in the root, so shards sharing a root would
+ *     delete each other's files mid-build.
+ *   - Shard 0 runs alone first. It renders any new or changed image variants
+ *     and writes the site's generated public/ files; the shards after it
+ *     find both up to date and only read them, instead of racing to write.
  *
  * Small sites (≤ one shard) fall through to a single ordinary `vite-ssg build`,
  * byte-identical to today.
@@ -92,11 +101,13 @@ function resolveViteSsgBin() {
   return fs.existsSync(local) ? local : 'vite-ssg';
 }
 
-function runViteSsg({ shard, outDir, heap, passthrough, stream = false }) {
+function runViteSsg({ shard, outDir, root, heap, passthrough, stream = false }) {
   return new Promise((resolve) => {
     const env = { ...process.env };
     if (shard) env.CMS_SSG_SHARD = shard;
     if (outDir) env.CMS_SSG_OUTDIR = outDir;
+    if (root) env.CMS_SSG_ROOT = root;
+    else delete env.CMS_SSG_ROOT;
     // A shard renders a bounded slice, so a modest heap suffices — this is what
     // lets sites drop the 8 GB stop-loss flag. Strip any inherited
     // --max-old-space-size and set our own.
@@ -185,20 +196,26 @@ async function main() {
   }
 
   console.log(`${TAG} ~${estRoutes} routes → ${N} shards of ≤${opts.shardSize}, ${opts.heap} MB heap each, ${opts.concurrency === 1 ? 'sequential' : `${opts.concurrency}-way parallel`}. Peak heap is bounded per shard.`);
-  if (opts.concurrency > 1) {
-    console.warn(`${TAG} warning: --concurrency > 1 is experimental — parallel shards race on the plugin's shared site-root writes AND on the shared image-variant cache (node_modules/.cache/@koehler8/cms/image-variants: concurrent evictions, duplicate renders, last-writer-wins manifest), and raise peak memory. Sequential is recommended.`);
+  const parallel = opts.concurrency > 1;
+  if (parallel) {
+    console.log(`${TAG} shard 1 runs alone (it renders new image variants), then the rest ${opts.concurrency} at a time, each from its own Vite root. Peak memory is ${opts.concurrency} shards' worth.`);
   }
 
   const tmp = path.join(CWD, '.cms-ssg');
   await fsp.rm(tmp, { recursive: true, force: true });
   await fsp.mkdir(tmp, { recursive: true });
 
-  const shards = Array.from({ length: N }, (_, k) => ({ k, outDir: path.join('.cms-ssg', `dist-${k}`) }));
+  const shards = Array.from({ length: N }, (_, k) => ({
+    k,
+    outDir: path.join('.cms-ssg', `dist-${k}`),
+    root: parallel ? path.join(tmp, `root-${k}`) : null,
+  }));
+  for (const s of shards) if (s.root) await fsp.mkdir(s.root, { recursive: true });
   const t0 = Date.now();
-  const results = await pool(shards, opts.concurrency, async (s) => {
+  const renderShard = async (s) => {
     const started = Date.now();
     process.stdout.write(`${TAG} shard ${s.k + 1}/${N} rendering…\n`);
-    const r = await runViteSsg({ shard: `${s.k}/${N}`, outDir: s.outDir, heap: opts.heap, passthrough: opts.passthrough });
+    const r = await runViteSsg({ shard: `${s.k}/${N}`, outDir: s.outDir, root: s.root, heap: opts.heap, passthrough: opts.passthrough });
     let empties = [];
     const configFailed = r.code === 0 && r.out.includes(CONFIG_FAIL_MARKER);
     if (r.code === 0 && !configFailed) {
@@ -223,7 +240,12 @@ async function main() {
       };
     }
     return { ...r, k: s.k };
-  });
+  };
+  // Parallel: shard 0 alone first (see the header), then the rest. A failed
+  // shard 0 still lets the rest run, so the report names every failure.
+  const results = parallel
+    ? [await renderShard(shards[0]), ...(await pool(shards.slice(1), opts.concurrency, renderShard))]
+    : await pool(shards, 1, renderShard);
 
   const failed = results.filter((r) => r.code !== 0);
   if (failed.length) {
