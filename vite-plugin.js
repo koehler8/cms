@@ -435,6 +435,48 @@ export const assetUrlMap = resolver.assetUrlMap;
 `;
 }
 
+// vite-ssg's SSR manifest (`.vite/ssr-manifest.json`, written by the client
+// build when `build.ssrManifest` is on) maps each module to the files to
+// preload for it. The resolver above imports every site image from the entry
+// chunk, so every module in that chunk lists every image: on a large site the
+// file runs to tens of MB, and each prerender shard parses it and walks those
+// lists for every page. vite-ssg's renderPreloadLink only emits a tag for a
+// file ending in `.js` (modulepreload) or `.css` (stylesheet) and skips the
+// rest, so the slim manifest keeps exactly those, in their order, and drops
+// modules left with none (a missing module reads as an empty list). The
+// rendered pages are unchanged.
+export const SSR_MANIFEST_DEFAULT_FILE = '.vite/ssr-manifest.json';
+
+export function slimSsrManifest(manifest) {
+  const slim = {};
+  for (const [id, files] of Object.entries(manifest)) {
+    if (!Array.isArray(files)) {
+      slim[id] = files;
+      continue;
+    }
+    const kept = files.filter(
+      (file) => typeof file === 'string' && (file.endsWith('.js') || file.endsWith('.css')),
+    );
+    if (kept.length) slim[id] = kept;
+  }
+  return slim;
+}
+
+// Rewrites the SSR manifest a finished client build wrote to `outDir`. Does
+// nothing for a build that wrote none: a plain `vite build`, the SSR build,
+// the dev server.
+export function slimSsrManifestFile(buildOptions, outDir) {
+  if (!buildOptions?.ssrManifest || buildOptions.ssr || !outDir) return false;
+  const fileName = typeof buildOptions.ssrManifest === 'string'
+    ? buildOptions.ssrManifest
+    : SSR_MANIFEST_DEFAULT_FILE;
+  const manifestPath = path.resolve(outDir, fileName);
+  if (!fs.existsSync(manifestPath)) return false;
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  fs.writeFileSync(manifestPath, JSON.stringify(slimSsrManifest(manifest), null, 2));
+  return true;
+}
+
 // List every *.vue basename under a directory (recursive). Mirrors the
 // import.meta.glob discovery the runtime registries use.
 function collectVueBasenames(dir) {
@@ -551,6 +593,9 @@ export default function cmsPlugin(options = {}) {
   // shared minimal context, not the object buildEnd/closeBundle see, so a
   // property stashed on `this` in one hook is invisible in the others.
   let isDevServer = false;
+  // The current build's resolved `build` options, for writeBundle on a Vite
+  // without per-environment config.
+  let resolvedBuildOptions;
 
   const writeTempFiles = () => {
     // Write entry file (with optional external theme registrations)
@@ -1152,6 +1197,8 @@ export default modules;
     },
 
     configResolved(resolvedConfig) {
+      resolvedBuildOptions = resolvedConfig?.build;
+
       // Write temp files as soon as config is resolved so vite-ssg's
       // detectEntry (which runs before Vite's build lifecycle) finds them.
       writeTempFiles();
@@ -1172,6 +1219,15 @@ export default modules;
     buildEnd() {
       // Only clean up during actual builds, not dev server
       if (!isDevServer) cleanupTempFiles();
+    },
+
+    writeBundle(outputOptions) {
+      // vite-ssg's client build: keep only the entries it can preload (see
+      // slimSsrManifest). Vite 6+ gives each environment its own config.
+      const buildOptions = this?.environment?.config?.build ?? resolvedBuildOptions;
+      const outDir = outputOptions?.dir
+        ?? (outputOptions?.file ? path.dirname(outputOptions.file) : undefined);
+      slimSsrManifestFile(buildOptions, outDir);
     },
 
     closeBundle() {
