@@ -76,6 +76,14 @@ npx cms-ssg-build  # Static site generation — memory-bounded shards + blank-pa
 bounded heap, route sharding for large sites, and a post-render check that
 fails the build if any page comes out blank.)
 
+Options: `--shard-size N` (routes a shard, default 150), `--concurrency N`
+(shards at once, default 1), `--heap MB` (per process, default 2048), and
+`--build-once`, which builds the client and server bundles once and has each
+shard only render its routes from them instead of running a whole
+`vite-ssg build` per shard. The output is the same; it falls back to the
+per-shard build, with a message, when the installed `vite-ssg` is not the
+version its render loop was copied from.
+
 ## Plugin Options
 
 | Option | Default | Description |
