@@ -201,8 +201,30 @@ export function mergeConfigTrees(target, source, options = {}) {
     return source;
 }
 
-export function createConfigLoader(allModules) {
+// True only while vite-ssg pre-renders: the server bundle (`import.meta.env.SSR`)
+// running inside `vite-ssg build`, which sets `process.env.VITE_SSG = 'true'`
+// before it builds and renders. Content is fixed for the whole build there.
+// `vite dev` SSR never sets the flag (content edits must show), and the client
+// bundle drops the whole expression because `import.meta.env.SSR` is false.
+export function isSsgBuild() {
+    return Boolean(import.meta.env && import.meta.env.SSR)
+        && typeof process !== 'undefined'
+        && Boolean(process.env)
+        && process.env.VITE_SSG === 'true';
+}
+
+// `options.memoize` (default: isSsgBuild(), read at each call) keeps each
+// assembled locale config for the rest of the process and hands every caller
+// a fresh cloneConfig of it. Callers mutate what they get (the page-component
+// normalisation below, trimConfigToPage, a site's initialStateTrims), so the
+// clone is what keeps one pre-rendered page from leaking into the next.
+export function createConfigLoader(allModules, options = {}) {
     const toPlain = unwrapDefault;
+    const memoizeOption = options.memoize;
+    const shouldMemoize = () => (typeof memoizeOption === 'boolean' ? memoizeOption : isSsgBuild());
+    // normalized locale (or BASE_KEY) -> Promise of the assembled config
+    const memo = new Map();
+    const BASE_KEY = Symbol('base locale, no locale requested');
 
     // Discover which locale directories exist in the content folder by
     // extracting unique locale codes from the allModules glob keys.
@@ -297,6 +319,27 @@ export function createConfigLoader(allModules) {
 
         const normalizedLocale = typeof locale === 'string' ? locale.toLowerCase() : undefined;
 
+        if (!shouldMemoize()) {
+            return assembleConfig(normalizedLocale);
+        }
+
+        // No locale and the base locale named explicitly stay separate entries:
+        // only the second gets the page-component normalisation below.
+        const key = normalizedLocale === undefined ? BASE_KEY : normalizedLocale;
+        let pending = memo.get(key);
+        if (!pending) {
+            pending = assembleConfig(normalizedLocale);
+            memo.set(key, pending);
+            // A failed load is not kept: the next call tries again and fails
+            // (or succeeds) on its own, exactly as without the cache.
+            pending.catch(() => {
+                if (memo.get(key) === pending) memo.delete(key);
+            });
+        }
+        return cloneConfig(await pending);
+    }
+
+    async function assembleConfig(normalizedLocale) {
         const getBaseConfig = async () => {
             const assembled = await assembleBaseConfig();
             if (assembled) return assembled;

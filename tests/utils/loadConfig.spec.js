@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { cloneConfig, mergeConfigTrees, createConfigLoader, trimConfigToPage, resolvePageIdForRoute } from '../../src/utils/loadConfig.js';
+import { cloneConfig, mergeConfigTrees, createConfigLoader, trimConfigToPage, resolvePageIdForRoute, isSsgBuild } from '../../src/utils/loadConfig.js';
 
 describe('cloneConfig', () => {
   it('deep-clones objects', () => {
@@ -411,5 +411,161 @@ describe('createConfigLoader', () => {
     });
     const loader = createConfigLoader(modules);
     expect(loader.availableLocales).toEqual(['en']);
+  });
+});
+
+describe('createConfigLoader memoisation (SSG builds only)', () => {
+  function countingModules(files) {
+    const calls = { count: 0 };
+    const modules = {};
+    for (const [path, data] of Object.entries(files)) {
+      modules[path] = () => {
+        calls.count += 1;
+        return Promise.resolve({ default: data });
+      };
+    }
+    return { modules, calls };
+  }
+
+  const FILES = {
+    '/site/content/content.config.json': { baseLocale: 'en' },
+    '/site/content/en/site.json': { title: 'English', 'nav[0].label': 'Home' },
+    '/site/content/en/shared.json': { 'footer.text': 'Footer', 'pieces[0].slug': 'a', 'pieces[0].title': 'A' },
+    '/site/content/en/pages/home.json': { 'components[0]': 'Hero', 'content.hero.title': 'Hi' },
+    '/site/content/en/pages/about.json': { path: '/about', 'components[0].name': ' Text ' },
+    '/site/content/de/site.json': { title: 'Deutsch' },
+    '/site/content/de/shared.json': { 'pieces[0].title': 'A (de)' },
+    '/site/content/de/pages/home.json': { 'content.hero.title': 'Hallo' },
+  };
+
+  const REQUESTS = [undefined, 'en', 'de', 'DE', { locale: 'de' }, ['', 'de'], 'fr'];
+
+  it('returns exactly what the uncached loader returns, for every kind of request', async () => {
+    const plain = createConfigLoader(countingModules(FILES).modules, { memoize: false });
+    const cached = createConfigLoader(countingModules(FILES).modules, { memoize: true });
+    for (const request of REQUESTS) {
+      const expected = await plain.loadConfigData(request);
+      // twice: a miss, then a hit
+      expect(await cached.loadConfigData(request)).toEqual(expected);
+      expect(await cached.loadConfigData(request)).toEqual(expected);
+    }
+  });
+
+  it('keeps no locale apart from the base locale named explicitly', async () => {
+    const cached = createConfigLoader(countingModules(FILES).modules, { memoize: true });
+    const unnamed = await cached.loadConfigData();
+    const named = await cached.loadConfigData('en');
+    // only the explicit base locale gets component normalisation
+    expect(unnamed.pages.home.components).toEqual(['Hero']);
+    expect(named.pages.about.components).toEqual([{ name: 'Text', enabled: true }]);
+    expect(unnamed.pages.about.components).toEqual([{ name: ' Text ' }]);
+  });
+
+  it('assembles each locale once, however many pages ask', async () => {
+    const { modules, calls } = countingModules(FILES);
+    const cached = createConfigLoader(modules, { memoize: true });
+    await cached.loadConfigData('de');
+    const afterFirst = calls.count;
+    await Promise.all(Array.from({ length: 5 }, () => cached.loadConfigData('de')));
+    expect(calls.count).toBe(afterFirst);
+  });
+
+  it('hands every caller its own copy: mutating one result does not reach the next', async () => {
+    const cached = createConfigLoader(countingModules(FILES).modules, { memoize: true });
+    for (const request of [undefined, 'en', 'de']) {
+      const first = await cached.loadConfigData(request);
+      const pristine = cloneConfig(first);
+      first.site.title = 'mutated';
+      first.shared.pieces[0].title = 'mutated';
+      first.shared.pieces.push({ slug: 'extra' });
+      delete first.pages.home;
+      first.pages.about.components.length = 0;
+      const second = await cached.loadConfigData(request);
+      expect(second).toEqual(pristine);
+      expect(second).not.toBe(first);
+    }
+  });
+
+  it('does not keep a failed load', async () => {
+    let fail = true;
+    const modules = {
+      '/site/content/content.config.json': () => Promise.resolve({ default: { baseLocale: 'en' } }),
+      '/site/content/en/site.json': () => (fail
+        ? Promise.reject(new Error('boom'))
+        : Promise.resolve({ default: { title: 'Back' } })),
+    };
+    const cached = createConfigLoader(modules, { memoize: true });
+    await expect(cached.loadConfigData()).rejects.toThrow('boom');
+    fail = false;
+    expect((await cached.loadConfigData()).site.title).toBe('Back');
+  });
+
+  it('re-reads content on every call when not memoising', async () => {
+    const { modules, calls } = countingModules(FILES);
+    const plain = createConfigLoader(modules, { memoize: false });
+    await plain.loadConfigData('de');
+    const perCall = calls.count;
+    await plain.loadConfigData('de');
+    expect(calls.count).toBe(perCall * 2);
+  });
+
+  describe('default: memoise only inside vite-ssg build', () => {
+    const savedFlag = process.env.VITE_SSG;
+    const restore = () => {
+      vi.unstubAllEnvs();
+      if (savedFlag === undefined) delete process.env.VITE_SSG;
+      else process.env.VITE_SSG = savedFlag;
+    };
+
+    it('does not cache in the browser bundle or in tests', async () => {
+      try {
+        delete process.env.VITE_SSG;
+        vi.stubEnv('SSR', false);
+        expect(isSsgBuild()).toBe(false);
+        process.env.VITE_SSG = 'true';
+        // the client bundle never caches, even if the flag leaks into it
+        expect(isSsgBuild()).toBe(false);
+        const { modules, calls } = countingModules(FILES);
+        const loader = createConfigLoader(modules);
+        await loader.loadConfigData('de');
+        const perCall = calls.count;
+        await loader.loadConfigData('de');
+        expect(calls.count).toBe(perCall * 2);
+      } finally {
+        restore();
+      }
+    });
+
+    it('does not cache in vite dev SSR (no VITE_SSG flag)', async () => {
+      try {
+        delete process.env.VITE_SSG;
+        vi.stubEnv('SSR', true);
+        expect(isSsgBuild()).toBe(false);
+        const { modules, calls } = countingModules(FILES);
+        const loader = createConfigLoader(modules);
+        await loader.loadConfigData('de');
+        const perCall = calls.count;
+        await loader.loadConfigData('de');
+        expect(calls.count).toBe(perCall * 2);
+      } finally {
+        restore();
+      }
+    });
+
+    it('caches in the server bundle during vite-ssg build', async () => {
+      try {
+        process.env.VITE_SSG = 'true';
+        vi.stubEnv('SSR', true);
+        expect(isSsgBuild()).toBe(true);
+        const { modules, calls } = countingModules(FILES);
+        const loader = createConfigLoader(modules);
+        await loader.loadConfigData('de');
+        const perCall = calls.count;
+        await loader.loadConfigData('de');
+        expect(calls.count).toBe(perCall);
+      } finally {
+        restore();
+      }
+    });
   });
 });
