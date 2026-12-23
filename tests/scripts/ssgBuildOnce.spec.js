@@ -12,6 +12,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const SCRIPT_DIR = path.join(ROOT, 'scripts', 'ssg-build');
 const VITE_SSG_DIR = findPackageDir('vite-ssg', ROOT);
 const viteSsgVersion = JSON.parse(fs.readFileSync(path.join(VITE_SSG_DIR, 'package.json'), 'utf8')).version;
+// Loaded here, not in the test: the first load after `npm ci` can outlast the
+// 5 s test timeout. Resolved from vite-ssg, so it is the jsdom vite-ssg uses.
+const { JSDOM } = createRequire(path.join(VITE_SSG_DIR, 'package.json'))('jsdom');
 
 const dirs = [];
 afterEach(async () => {
@@ -94,8 +97,6 @@ describe('the vite-ssg build() that --build-once copies', () => {
   });
 
   it('renderPreloadLinks writes the same tags as vite-ssg', async () => {
-    const requireFromViteSsg = createRequire(path.join(VITE_SSG_DIR, 'package.json'));
-    const { JSDOM } = requireFromViteSsg('jsdom');
     const manifest = {
       'a.vue': ['/assets/a.js', '/assets/a.css', '/assets/img.webp'],
       'b.vue': ['/assets/a.js', '/assets/b.js'],
