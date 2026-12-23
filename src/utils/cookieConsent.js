@@ -36,6 +36,28 @@ export function isCookieBannerEnabled() {
   return parseEnvFlag(import.meta.env.VITE_SHOW_COOKIE_BANNER);
 }
 
+// The measurement ID this page loads analytics for, and whether the off switch
+// below is ours to turn back on (a site may hold it on for its own reasons).
+let analyticsId = '';
+let switchedOff = false;
+
+/**
+ * Turn Google Analytics off or on for the page that is already open. Declining
+ * only keeps the script off later page loads; one that is running keeps sending
+ * unless Google's own `ga-disable-<id>` flag is set.
+ */
+function switchRunningAnalytics(status) {
+  if (!analyticsId || typeof window === 'undefined') return;
+  const flag = `ga-disable-${analyticsId}`;
+  if (status === ConsentStatus.DECLINED && window[flag] !== true) {
+    window[flag] = true;
+    switchedOff = true;
+  } else if (status === ConsentStatus.ACCEPTED && switchedOff) {
+    window[flag] = false;
+    switchedOff = false;
+  }
+}
+
 /**
  * Get the current consent status
  * @returns {string} One of ConsentStatus values
@@ -58,6 +80,7 @@ export function setConsentStatus(status) {
   if (!saved) {
     console.warn('Unable to persist consent status (storage unavailable)');
   }
+  switchRunningAnalytics(status);
 
   try {
     // Trigger custom event for other parts of the app to react
@@ -147,6 +170,7 @@ let analyticsLoadPromise;
 
 function appendAnalyticsScript(googleId) {
   if (!googleId) return;
+  analyticsId = googleId;
   if (window.gtag) return;
 
   const script = document.createElement('script');
@@ -254,6 +278,8 @@ export function scheduleAnalyticsLoad(googleId, options = {}) {
     return Promise.resolve();
   }
 
+  analyticsId = googleId;
+
   if (window.gtag) {
     return Promise.resolve();
   }
@@ -270,11 +296,13 @@ export function scheduleAnalyticsLoad(googleId, options = {}) {
 
   analyticsLoadPromise = new Promise((resolve) => {
     const triggerLoad = () => {
-      if (window.gtag) {
-        resolve();
-        return;
+      // The visitor may have declined during the wait. Forget this attempt, so
+      // that accepting later on the same page can start a new one.
+      if (shouldEnableAnalytics()) {
+        appendAnalyticsScript(googleId);
+      } else {
+        analyticsLoadPromise = undefined;
       }
-      appendAnalyticsScript(googleId);
       resolve();
     };
 

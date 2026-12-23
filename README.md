@@ -185,8 +185,8 @@ not-yet-answered consent state is treated is configurable:
 { "analytics.consentMode": "opt-in" }
 ```
 
-- `"opt-out"` (default) — analytics load while consent is pending and stop if
-  the visitor declines. Common US posture.
+- `"opt-out"` (default) — analytics load while consent is pending and stop at
+  once if the visitor declines. Common US posture.
 - `"opt-in"` — analytics stay off until the visitor explicitly accepts.
   Use this for sites with EU/EEA audiences (GDPR / ePrivacy).
 
