@@ -145,8 +145,37 @@ export function shouldEnableAnalytics() {
 
 let analyticsLoadPromise;
 
+/*
+ * Visits to a developer's own machine or a hosting preview are not visitors,
+ * so analytics never load there. Covers loopback, mDNS `.local` names, private
+ * and link-local network addresses, and AWS Amplify's `*.amplifyapp.com`.
+ */
+function isUncountedHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/\.$/, '');
+
+  // IPv6 literals arrive bracketed: loopback, unique-local, link-local.
+  if (host.startsWith('[')) {
+    return host === '[::1]' || /^\[f[cd][0-9a-f]{2}:/.test(host) || /^\[fe[89ab][0-9a-f]:/.test(host);
+  }
+
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+    const [a, b] = host.split('.').map(Number);
+    return (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168)
+    );
+  }
+
+  return host === 'localhost' || /\.(localhost|local|amplifyapp\.com)$/.test(host);
+}
+
 function appendAnalyticsScript(googleId) {
   if (!googleId) return;
+  if (isUncountedHost(window.location.hostname)) return;
   if (window.gtag) return;
 
   const script = document.createElement('script');
