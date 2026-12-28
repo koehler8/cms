@@ -178,6 +178,115 @@ All files use flat dot-notation keys in alphabetical order. The base locale (spe
 
 **Supported locales:** en, fr, es, de, ja, ko, pt, ru, tr, vi, id, zh, th, hi, fil
 
+### Search and sharing
+
+Everything here goes in `site.json` unless it says "page". Nothing is needed to
+start: picture sizes, icons, `WebSite` data and the manifest are made from what
+the site already has.
+
+```json
+{
+  "alternateName[0]": "Acme",
+  "contactClicks": true,
+  "image": "/img/share/home.jpg",
+  "imageAlt": "The Acme workshop in the morning sun",
+  "indexNow.key": "3f1c0a7e9b5d4e62a8c1d0f4b7e65a90",
+  "locale": "en_US",
+  "manifest.backgroundColor": "#0b1020",
+  "manifest.shortName": "Acme",
+  "manifest.themeColor": "#0b1020",
+  "name": "Acme Tools",
+  "organization": false,
+  "title": "Acme Tools | Hand tools made in Ohio"
+}
+```
+
+| Setting | What it does |
+|---|---|
+| `name` | The name without a tagline, for `og:site_name`, the `WebSite` and `Organization` data and the manifest. Default: `title`. |
+| `alternateName` | Other names the site goes by, one or a list. Part of the `WebSite` data. |
+| `organization` | `false` leaves out the site-wide `Organization` data. For a site that describes its business in its own `jsonld`. |
+| `locale` | Language and territory for `og:locale`, such as `en_US`. Used on pages in that language; a translation keeps its own code. |
+| `image`, `imageAlt` | The site's share picture and its description. Without `image` it is `/og-image.jpg`. |
+| `contactClicks` | Counts contact clicks, see below. |
+| `indexNow.key`, `indexNow.branch` | Tells search engines about new and changed pages, see below. |
+| `manifest.themeColor`, `manifest.backgroundColor` | Browser bar and splash colors (default: white). The theme's colors are not used. |
+
+On a page:
+
+```json
+{
+  "meta.image": "/img/share/about.jpg",
+  "meta.imageAlt": "Two people at a workbench",
+  "meta.lastmod": "2026-12-28",
+  "meta.shortTitle": "About",
+  "meta.title": "About Acme Tools: who makes your chisels"
+}
+```
+
+| Setting | What it does |
+|---|---|
+| `meta.image`, `meta.imageAlt` | The page's own share picture and its description. The site's `imageAlt` never describes a page's own picture. |
+| `meta.shortTitle` | The page's name in the breadcrumb data. Default: `meta.title`. |
+| `meta.lastmod` | The day the page's content last changed, `YYYY-MM-DD`, for the sitemap. Without it the sitemap names no date. |
+
+**Share pictures.** Put them in `site/assets/img/share/`;
+`cms-generate-public-assets` publishes them at `/img/share/<file>`, an address
+that stays the same from build to build. A picture in `public/` works too. The
+build reads width and height from the file. For a picture on another host, write
+`meta.imageWidth` and `meta.imageHeight` (or `imageWidth` / `imageHeight` in
+`site.json`) yourself.
+
+**Icons.** `cms-generate-public-assets` makes `apple-touch-icon.png` (180px),
+`icon-192.png` and `icon-512.png` from the favicon or a square
+`site/assets/img/logo.png`. It never enlarges, so a small logo gives fewer
+icons; a square `site/icon.png` of 512px or more gives all of them. A finished
+file of one of those names in `site/` is used as it is.
+
+**`WebSite` data** is on the home page unless the page, the site or a component
+already has a `WebSite` block of its own.
+
+#### Contact clicks
+
+`"contactClicks": true` counts clicks on phone, text and email links. To count
+booking pages, forms and a home search as well, list how their addresses begin
+instead of `true`:
+
+```json
+{
+  "contactClicks.booking[0]": "https://calendly.com/acme",
+  "contactClicks.form[0]": "/contact",
+  "contactClicks.homeSearch[0]": "https://search.example.com"
+}
+```
+
+| Event | Parameter |
+|---|---|
+| `contact_click` | `method`: `phone`, `text`, `email`, `booking` or `form` |
+| `home_search_click` | `kind`: `buy` or `rent` |
+
+An event never carries the number, the address or the words of the link. It
+needs `googleId` and follows the visitor's choice about analytics: no contact
+click is counted from the moment they decline.
+
+#### IndexNow
+
+[IndexNow](https://www.indexnow.org) tells Bing and other search engines (not
+Google) that a page is new or has changed. Set `"indexNow.key"` to 8 to 128
+letters, digits or dashes you make up, and run the command after the build:
+
+```json
+{ "scripts": { "build:ssg": "vite-ssg build && cms-indexnow" } }
+```
+
+It writes the key file into `dist/`, compares the new sitemap with the live
+one, and sends the addresses that are new or whose `meta.lastmod` changed. A page
+without `meta.lastmod` is sent once, when it is new. It sends only from an AWS
+Amplify build of `main` (or `indexNow.branch`); another host sets
+`CMS_INDEXNOW_PRODUCTION=1` in its production build. Previews, your own computer
+and drafts send nothing, and a failure never breaks the build.
+`npx cms-indexnow --dry-run` shows what would be sent.
+
 ### Analytics & consent
 
 Set `"googleId"` in `site.json` to enable Google Analytics. How the
@@ -302,8 +411,11 @@ npx cms-create-extension my-extension
 # Static site generation (memory-bounded shards + blank-page gate)
 npx cms-ssg-build
 
-# Generate favicon.ico, logo.png, og-image.jpg from source assets
+# Generate favicon.ico, phone icons, logo.png, og-image.jpg and share pictures from source assets
 npx cms-generate-public-assets --site-dir ./site
+
+# Tell search engines about new and changed pages, after a build
+npx cms-indexnow --site-dir ./site --dry-run
 
 # Validate theme manifests (bundled + your site-local themes/)
 npx cms-validate-themes --site-dir ./site
@@ -354,6 +466,10 @@ Other `utils/*`, `composables/*`, `components/*`, `themes/*`, and
 | `VITE_APP_VERSION` | appInfo | Override the framework version string reported in the bundle |
 | `CMS_SITE_DIR` | generate-public-assets | Site directory path (build scripts) |
 | `FAVICON_BG` / `FAVICON_FG` | generate-public-assets | Fallback favicon/og colors (default: stable per-title pair) |
+| `CMS_INDEXNOW_PRODUCTION` | cms-indexnow | `1` marks a production build on a host other than AWS Amplify |
+| `INDEXNOW_SUBMIT_ALL` | cms-indexnow | `1` sends every address in the sitemap once, for a first notice |
+| `INDEXNOW_DRY_RUN` | cms-indexnow | `1` sends nothing |
+| `INDEXNOW_ENDPOINT` | cms-indexnow | Another address to send to, for tests |
 
 ## License
 

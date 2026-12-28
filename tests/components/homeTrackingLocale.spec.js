@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { nextTick } from 'vue';
 import { mount, flushPromises } from '@vue/test-utils';
 
-vi.mock('@unhead/vue', () => ({ useHead: vi.fn() }));
+vi.mock('@unhead/vue', () => ({ injectHead: vi.fn(), useHead: vi.fn() }));
 
 // Capture the context getter Home.vue hands to the tracker. It is invoked per
 // event, so calling it later reflects the locale at that moment.

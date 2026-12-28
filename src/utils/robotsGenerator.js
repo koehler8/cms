@@ -56,7 +56,7 @@ const AI_CRAWLER_GROUPS = [
   { comment: 'Anthropic / Claude', agents: ['anthropic-ai', 'ClaudeBot'] },
   { comment: 'Perplexity', agents: ['PerplexityBot'] },
   { comment: 'Common Crawl (used by many LLM training datasets)', agents: ['CCBot'] },
-  { comment: 'Google', agents: ['Googlebot', 'Googlebot-Extended'] },
+  { comment: 'Google', agents: ['Googlebot', 'Google-Extended'] },
   { comment: 'Microsoft / Bing', agents: ['Bingbot'] },
   { comment: 'Meta', agents: ['FacebookBot'] },
   { comment: 'Diffbot', agents: ['Diffbot'] },

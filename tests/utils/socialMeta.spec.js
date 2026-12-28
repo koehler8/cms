@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildSocialMeta } from '../../src/utils/socialMeta.js';
+import { buildSocialMeta, resolveOgLocale } from '../../src/utils/socialMeta.js';
 
 function find(meta, attr, value) {
   return meta.find((m) => m[attr] === value);
@@ -118,6 +118,50 @@ describe('buildSocialMeta', () => {
     it('handles trailing slash on siteUrl', () => {
       const meta = setup({ site: { url: 'https://example.com/' } });
       expect(find(meta, 'property', 'og:image').content).toBe('https://example.com/og-image.jpg');
+    });
+  });
+
+  describe('the picture’s size and text', () => {
+    const imageTags = (meta) => Object.fromEntries(meta
+      .map((m) => [m.property || m.name, m.content])
+      .filter(([k]) => /image:/.test(k)));
+
+    it('emits nothing it does not know', () => {
+      expect(imageTags(setup())).toEqual({});
+      expect(imageTags(setup({ site: { imageWidth: 1200 } }))).toEqual({});
+    });
+
+    it('describes the site’s picture', () => {
+      expect(imageTags(setup({ site: { imageWidth: 1200, imageHeight: 630, imageAlt: 'Acme' } }))).toEqual({
+        'og:image:width': '1200',
+        'og:image:height': '630',
+        'og:image:alt': 'Acme',
+        'twitter:image:alt': 'Acme',
+      });
+    });
+
+    it('never describes a page’s own picture with the site’s size or text', () => {
+      const site = { imageWidth: 1200, imageHeight: 630, imageAlt: 'Acme' };
+      expect(imageTags(setup({ site, page: { meta: { image: 'img/share/a.jpg' } } }))).toEqual({});
+      expect(imageTags(setup({
+        site,
+        page: { meta: { image: 'img/share/a.jpg', imageWidth: 800, imageHeight: 400, imageAlt: 'A' } },
+      }))).toMatchObject({ 'og:image:width': '800', 'og:image:alt': 'A' });
+    });
+  });
+
+  describe('resolveOgLocale', () => {
+    it.each([
+      ['en_US', 'en', 'en_US'],
+      ['en-us', 'en', 'en_US'],
+      ['en_US', '', 'en_US'],
+      ['en_US', 'de', 'de'],
+      ['de_AT', 'de', 'de_AT'],
+      ['en', 'en', 'en'],
+      [undefined, 'en', 'en'],
+      [undefined, '', ''],
+    ])('site %s, page %s: %s', (site, page, expected) => {
+      expect(resolveOgLocale(site, page)).toBe(expected);
     });
   });
 });

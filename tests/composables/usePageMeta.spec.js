@@ -5,6 +5,7 @@ import { ref } from 'vue';
 // would emit (title + meta array) without an active unhead context.
 let lastHeadFactory = null;
 vi.mock('@unhead/vue', () => ({
+  injectHead: vi.fn(() => undefined),
   useHead: vi.fn((arg) => {
     lastHeadFactory = typeof arg === 'function' ? arg : () => arg;
   }),
@@ -390,6 +391,30 @@ describe('usePageMeta', () => {
       const head = readHead();
       const ogType = head.meta.find((m) => m.property === 'og:type');
       expect(ogType.content).toBe('article');
+    });
+  });
+
+  describe('WebSite data', () => {
+    const LOCALES = { availableLocales: ['de', 'en'], baseLocale: 'en' };
+    const webSite = (site, page, options = LOCALES) => {
+      setup({ url: 'https://example.com', ...site }, page, options);
+      const found = readHead().script.map((s) => JSON.parse(s.innerHTML)).filter((b) => b['@type'] === 'WebSite');
+      expect(found.length).toBeLessThan(2);
+      return found[0];
+    };
+
+    it('is on the home page of the base locale', () => {
+      expect(webSite({}, { id: 'home', path: '/' })).toMatchObject({ name: 'My Site', url: 'https://example.com/' });
+      expect(webSite({ alternateName: 'MS' }, { id: 'home', path: '/' }, { ...LOCALES, locale: 'en' }).alternateName).toBe('MS');
+    });
+
+    it('is nowhere else', () => {
+      expect(webSite({}, { id: 'about', path: '/about' })).toBeUndefined();
+      expect(webSite({}, { id: 'home', path: '/' }, { ...LOCALES, locale: 'de' })).toBeUndefined();
+      expect(webSite({}, { id: 'home', path: '/', draft: true })).toBeUndefined();
+      expect(webSite({}, { id: 'x', path: '/', isNotFound: true })).toBeUndefined();
+      expect(webSite({}, { id: 'home', path: '/', loadFailed: true })).toBeUndefined();
+      expect(webSite({ url: '' }, { id: 'home', path: '/' })).toBeUndefined();
     });
   });
 

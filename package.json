@@ -51,6 +51,7 @@
   "bin": {
     "cms-generate-public-assets": "./bin/cms-generate-public-assets.js",
     "cms-ssg-build": "./bin/cms-ssg-build.js",
+    "cms-indexnow": "./bin/cms-indexnow.js",
     "cms-validate-themes": "./bin/cms-validate-themes.js",
     "cms-validate-extensions": "./bin/cms-validate-extensions.js",
     "cms-create-theme": "./bin/cms-create-theme.js",

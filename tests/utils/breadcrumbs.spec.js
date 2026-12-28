@@ -165,4 +165,15 @@ describe('buildBreadcrumbList', () => {
     expect(list.itemListElement[0].item).toBe('https://example.com/de/');
     expect(list.itemListElement[1].item).toBe('https://example.com/de/about/');
   });
+
+  it('prefers a page’s short title to its title', () => {
+    const list = setup({
+      currentPage: { path: '/tools/chisels' },
+      pages: {
+        tools: { path: '/tools', meta: { title: 'All tools | Acme' } },
+        chisels: { path: '/tools/chisels', meta: { title: 'Chisels: how to choose and sharpen one | Acme', shortTitle: ' Chisels ' } },
+      },
+    });
+    expect(list.itemListElement.map((i) => i.name)).toEqual(['Home', 'All tools | Acme', 'Chisels']);
+  });
 });

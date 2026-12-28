@@ -92,7 +92,7 @@ describe('buildRobotsTxt', () => {
         'PerplexityBot',
         'CCBot',
         'Googlebot',
-        'Googlebot-Extended',
+        'Google-Extended',
         'Bingbot',
         'FacebookBot',
         'Diffbot',

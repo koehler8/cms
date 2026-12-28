@@ -9,6 +9,7 @@ import { shouldEnableAnalytics, scheduleAnalyticsLoad, configureAnalyticsConsent
 import { loadConfigData, primeConfigSync, trimConfigToPage, resolvePageIdForRoute } from './utils/loadConfig.js';
 import { applyInitialStateTrims } from './utils/initialStateTrim.js';
 import { currentRouteHref } from './utils/currentRoute.js';
+import { installContactClicks } from './utils/contactClicks.js';
 import { persistAttributionFromLocation } from './utils/trackingContext.js';
 import { applyThemeVariables } from './themes/themeManager.js';
 import { setActiveThemeKey } from './utils/themeColors.js';
@@ -254,6 +255,7 @@ export function createCmsApp() {
           const googleId = siteData?.site?.googleId;
           if (googleId) scheduleAnalyticsLoad(googleId);
         }
+        installContactClicks(siteData?.site);
       } catch (error) {
         console.error('Failed to load site configuration on client', error);
       }
