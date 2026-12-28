@@ -185,3 +185,24 @@ describe('Header — mobile nav disclosure', () => {
     expect(wrapper.find('.site-header__nav-toggle').exists()).toBe(false);
   });
 });
+
+describe('Header — keyboard order of the mobile menu', () => {
+  // With the list before its button, Tab from the open button left the menu,
+  // which closed it, and the links could only be reached backwards.
+  it('puts the toggle before the links it opens', () => {
+    wrapper = mountHeader();
+    const toggle = wrapper.get('.site-header__nav-toggle').element;
+    const firstLink = wrapper.get('#site-header-nav-menu a').element;
+    expect(toggle.compareDocumentPosition(firstLink) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('stays open when focus moves from the toggle into the links and back', async () => {
+    wrapper = mountHeader();
+    const toggle = wrapper.get('.site-header__nav-toggle');
+    await toggle.trigger('click');
+    const link = wrapper.get('#site-header-nav-menu a');
+    await toggle.trigger('focusout', { relatedTarget: link.element });
+    await link.trigger('focusout', { relatedTarget: toggle.element });
+    expect(toggle.attributes('aria-expanded')).toBe('true');
+  });
+});
