@@ -17,16 +17,24 @@
  * parent's list survives a bad regen; the children are what go missing. That
  * needs no network and no knowledge of which packages happen to be native.
  *
- * Like check-lockfile-version this is a standalone detector, deliberately not
- * wired into `npm test` or builder/verify.json: it inspects a SITE's lockfile,
- * not this repo's.
+ * Everything must come from the npm registry, with one exception: a private
+ * package kept as a tarball inside the site's own repo (`file:vendor/x.tgz`).
+ * It passes only if git tracks it, so Amplify's checkout has it, and its bytes
+ * match the lockfile's integrity, so npm accepts it.
+ *
+ * This is a standalone detector, deliberately not wired into `npm test`: it
+ * inspects a SITE's lockfile. builder/verify.json also runs it on this repo's
+ * own, where the same strip would break every install.
  *
  * Run: node scripts/check-site-lockfile.mjs [siteDir]   (default: cwd)
  * Exits 1 and lists every problem; exits 0 when the lockfile is clean.
  */
 
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 // A second copy of any of these means two module instances at runtime — the
@@ -54,7 +62,32 @@ function resolveFrom(packages, parentKey, name) {
   }
 }
 
-export function checkLockfile(lock) {
+/** The path of a tarball inside the site's own repo, or null for anything else. */
+function vendoredPath(resolved, siteDir) {
+  const match = /^file:(?!\/\/)(.+\.(?:tgz|tar\.gz))$/i.exec(resolved);
+  if (!match || !siteDir) return null;
+  const path = relative(siteDir, resolve(siteDir, match[1]));
+  return path.startsWith('..') || isAbsolute(path) ? null : path;
+}
+
+/** Why a vendored tarball is not safe to push, or null when it is. */
+function vendoredProblem(path, integrity, siteDir) {
+  const file = join(siteDir, path);
+  if (!existsSync(file)) return 'the file is missing';
+  try {
+    execFileSync('git', ['ls-files', '--error-unmatch', '--', path], { cwd: siteDir, stdio: 'ignore' });
+  } catch {
+    return "git does not track it, so Amplify's checkout would not have it";
+  }
+  const actual = `sha512-${createHash('sha512').update(readFileSync(file)).digest('base64')}`;
+  if (!(integrity ?? '').split(/\s+/).includes(actual)) {
+    return "its contents do not match the lockfile's integrity, so npm would refuse it";
+  }
+  return null;
+}
+
+/** `siteDir` is where vendored tarballs are looked up; without it none is accepted. */
+export function checkLockfile(lock, { siteDir } = {}) {
   const problems = [];
   const packages = lock?.packages ?? {};
 
@@ -94,9 +127,15 @@ export function checkLockfile(lock) {
   for (const [key, entry] of Object.entries(packages)) {
     if (!entry.resolved || entry.link) continue;
     const isLocal = !/^[a-z][a-z0-9+.-]*:/i.test(entry.resolved);
-    if (!isLocal && !entry.resolved.startsWith(REGISTRY)) {
+    if (isLocal || entry.resolved.startsWith(REGISTRY)) continue;
+
+    const path = vendoredPath(entry.resolved, siteDir);
+    if (!path) {
       problems.push(`${key} resolves outside the npm registry: ${entry.resolved}`);
+      continue;
     }
+    const problem = vendoredProblem(path, entry.integrity, siteDir);
+    if (problem) problems.push(`${key} is vendored as ${path}, but ${problem}`);
   }
 
   return problems;
@@ -105,7 +144,7 @@ export function checkLockfile(lock) {
 async function main() {
   const siteDir = resolve(process.argv[2] ?? process.cwd());
   const lock = JSON.parse(await readFile(join(siteDir, 'package-lock.json'), 'utf-8'));
-  const problems = checkLockfile(lock);
+  const problems = checkLockfile(lock, { siteDir });
 
   if (problems.length > 0) {
     console.error(`package-lock.json in ${siteDir} is NOT safe to push:`);
