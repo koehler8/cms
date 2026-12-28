@@ -45,7 +45,7 @@ const SHORT_NAME_MAX = 12;
  * The part of a name that fits under an icon, never cut inside a word. A
  * tagline after a separator goes first ("Acme | Fine tools" → "Acme"), then
  * whole words from the end, and with them a linking word left hanging
- * ("Real Estate of Mind" → "Real Estate"). A first word that is longer than
+ * ("Fine Tools of Ohio" → "Fine Tools"). A first word that is longer than
  * the limit stays whole: the launcher shortens it itself, with an ellipsis.
  */
 export function shortenName(name) {

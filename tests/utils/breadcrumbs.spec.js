@@ -168,12 +168,12 @@ describe('buildBreadcrumbList', () => {
 
   it('prefers a page’s short title to its title', () => {
     const list = setup({
-      currentPage: { path: '/cities/malibu' },
+      currentPage: { path: '/tools/chisels' },
       pages: {
-        cities: { path: '/cities', meta: { title: 'All cities | Acme' } },
-        malibu: { path: '/cities/malibu', meta: { title: 'Living in Malibu: beaches and canyons | Acme', shortTitle: ' Malibu ' } },
+        tools: { path: '/tools', meta: { title: 'All tools | Acme' } },
+        chisels: { path: '/tools/chisels', meta: { title: 'Chisels: how to choose and sharpen one | Acme', shortTitle: ' Chisels ' } },
       },
     });
-    expect(list.itemListElement.map((i) => i.name)).toEqual(['Home', 'All cities | Acme', 'Malibu']);
+    expect(list.itemListElement.map((i) => i.name)).toEqual(['Home', 'All tools | Acme', 'Chisels']);
   });
 });

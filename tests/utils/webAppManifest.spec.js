@@ -27,12 +27,12 @@ describe('buildWebAppManifest', () => {
 
   it.each([
     ['Acme', 'Acme'],
-    ['Coastal Collective | Luxury homes', 'Coastal'],
-    ['Jamie Austin — California Broker', 'Jamie Austin'],
-    ['Real Estate of Mind', 'Real Estate'],
-    ['The City of Angels', 'The City'],
-    ['Metropolitan-Museum', 'Metropolitan-Museum'],
-    ['California Real Estate', 'California'],
+    ['Acme Collective | Fine tools', 'Acme'],
+    ['Acme Tools — Made in Ohio', 'Acme Tools'],
+    ['Fine Tools of Ohio', 'Fine Tools'],
+    ['The Shop on Main', 'The Shop'],
+    ['Hyphenated-Workshop', 'Hyphenated-Workshop'],
+    ['Woodworking Tools', 'Woodworking'],
   ])('shortens %j to %j', (name, short) => {
     expect(shortenName(name)).toBe(short);
   });

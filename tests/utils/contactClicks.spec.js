@@ -6,7 +6,7 @@ const BASE = 'https://acme.com/about';
 const setting = {
   booking: ['https://calendly.com/acme'],
   form: ['/contact', 'https://docs.google.com/forms/'],
-  homeSearch: ['https://acme.kw.com'],
+  homeSearch: ['https://search.example.com'],
 };
 const rules = normalizeContactClicks(setting, 'https://acme.com');
 const event = (href, r = rules) => {
@@ -22,10 +22,10 @@ describe('contactClickFor', () => {
     ['https://www.calendly.com/acme/30min', ['contact_click', { method: 'booking' }]],
     ['/contact/', ['contact_click', { method: 'form' }]],
     ['https://docs.google.com/forms/d/x/viewform', ['contact_click', { method: 'form' }]],
-    ['https://acme.kw.com/search', ['home_search_click', { kind: 'buy' }]],
-    ['https://acme.kw.com/search/rent?for_rent=true&for_sale=false', ['home_search_click', { kind: 'rent' }]],
-    ['https://acme.kw.com/search?for_rent=false', ['home_search_click', { kind: 'buy' }]],
-    ['https://acme.kw.com/current-listings', ['home_search_click', { kind: 'buy' }]],
+    ['https://search.example.com/search', ['home_search_click', { kind: 'buy' }]],
+    ['https://search.example.com/search/rent?for_rent=true&for_sale=false', ['home_search_click', { kind: 'rent' }]],
+    ['https://search.example.com/search?for_rent=false', ['home_search_click', { kind: 'buy' }]],
+    ['https://search.example.com/current-listings', ['home_search_click', { kind: 'buy' }]],
     ['https://calendly.com/other', null],
     ['/about', null],
     ['#top', null],
@@ -104,6 +104,20 @@ describe('installContactClicks', () => {
     acceptConsent();
     press('#tel');
     expect(events()).toHaveLength(1);
+  });
+
+  it('stops at once even where the browser cannot store the choice', () => {
+    start();
+    const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    declineConsent();
+    press('#tel');
+    expect(events()).toEqual([]);
+    acceptConsent();
+    press('#tel');
+    expect(events()).toHaveLength(1);
+    blocked.mockRestore();
+    warned.mockRestore();
   });
 
   it('starts waiting analytics so that an early call is counted', () => {

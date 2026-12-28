@@ -21,9 +21,13 @@
  * nowhere. Addresses of the site itself count even then, because the router
  * cancels the click to change the page itself. A handler that stops the event
  * keeps it from being counted.
+ *
+ * Declining analytics stops the counting with the next click. `trackEvent`
+ * reads the stored choice every time; `declined` covers a browser that cannot
+ * store it.
  */
 import { isAnalyticsReady, trackEvent } from './analytics.js';
-import { loadGoogleAnalytics } from './cookieConsent.js';
+import { ConsentStatus, loadGoogleAnalytics } from './cookieConsent.js';
 
 const SCHEMES = { 'tel:': 'phone', 'sms:': 'text', 'mailto:': 'email' };
 const GROUPS = ['booking', 'form', 'homeSearch'];
@@ -81,7 +85,11 @@ export function installContactClicks(site) {
   const rules = normalizeContactClicks(site?.contactClicks, window.location.origin);
   if (!rules || !site.googleId) return () => {};
 
+  let declined = false;
+  const onConsent = (event) => { declined = event.detail?.status === ConsentStatus.DECLINED; };
+
   const onClick = (event) => {
+    if (declined) return;
     // `auxclick` is the middle button (a new tab) and the right one (a menu).
     if (event.type === 'auxclick' && event.button !== 1) return;
     const origin = event.composedPath?.()[0] ?? event.target;
@@ -96,9 +104,11 @@ export function installContactClicks(site) {
     trackEvent(found.name, found.params);
   };
 
+  window.addEventListener('consentChanged', onConsent);
   window.addEventListener('click', onClick);
   window.addEventListener('auxclick', onClick);
   return () => {
+    window.removeEventListener('consentChanged', onConsent);
     window.removeEventListener('click', onClick);
     window.removeEventListener('auxclick', onClick);
   };

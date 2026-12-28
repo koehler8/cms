@@ -266,8 +266,8 @@ instead of `true`:
 | `home_search_click` | `kind`: `buy` or `rent` |
 
 An event never carries the number, the address or the words of the link. It
-needs `googleId`, follows the visitor's choice about analytics, and stops at
-once when they decline.
+needs `googleId` and follows the visitor's choice about analytics: no contact
+click is counted from the moment they decline.
 
 #### IndexNow
 
@@ -296,8 +296,8 @@ not-yet-answered consent state is treated is configurable:
 { "analytics.consentMode": "opt-in" }
 ```
 
-- `"opt-out"` (default) — analytics load while consent is pending and stop at
-  once if the visitor declines. Common US posture.
+- `"opt-out"` (default) — analytics load while consent is pending and stop if
+  the visitor declines. Common US posture.
 - `"opt-in"` — analytics stay off until the visitor explicitly accepts.
   Use this for sites with EU/EEA audiences (GDPR / ePrivacy).
 
