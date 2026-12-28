@@ -23,6 +23,9 @@ export function useEngagementTracking(options = {}) {
 
   let firedScrollMilestones = new Set();
   let highestScrollPercent = 0;
+  let countedPath = window.location.pathname;
+  let lastScrollTop = 0;
+  let lastPageHeight = 0;
   let scrollListenerAttached = false;
   let ticking = false;
   let observer = null;
@@ -38,12 +41,23 @@ export function useEngagementTracking(options = {}) {
     };
   }
 
-  function evaluateScrollDepth() {
+  // Every path starts over. A page that only gets its content later keeps its
+  // path, and with it what has been counted.
+  function startPageView() {
+    if (countedPath === window.location.pathname) return;
+    countedPath = window.location.pathname;
+    firedScrollMilestones = new Set();
+    highestScrollPercent = 0;
+  }
+
+  function readScrollTop() {
+    return Math.max(0, window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0);
+  }
+
+  function readPageHeight() {
     const doc = document.documentElement;
     const body = document.body;
-    const scrollTop = window.scrollY || doc.scrollTop || body.scrollTop || 0;
-    const viewportHeight = window.innerHeight || doc.clientHeight || body.clientHeight || 0;
-    const docHeight = Math.max(
+    return Math.max(
       body.scrollHeight,
       doc.scrollHeight,
       body.offsetHeight,
@@ -51,8 +65,27 @@ export function useEngagementTracking(options = {}) {
       body.clientHeight,
       doc.clientHeight
     );
+  }
 
-    if (!docHeight) {
+  // Whether the visitor went down the page since the last look. The browser
+  // moves the position too: up, when the page gets shorter than where it was
+  // (a page change keeps the position), and down by as much as content grew
+  // above it, to hold the view still. At the very top it does neither.
+  function hasMovedDown(scrollTop, docHeight) {
+    const grown = lastScrollTop > 0 ? Math.max(0, docHeight - lastPageHeight) : 0;
+    const moved = scrollTop - lastScrollTop;
+    lastScrollTop = scrollTop;
+    lastPageHeight = docHeight;
+    return moved > grown;
+  }
+
+  // Runs for scroll events only. How much of the page the first screen shows is
+  // no scroll depth, least of all while the page is still being filled.
+  function evaluateScrollDepth(scrollTop, docHeight) {
+    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+
+    // Nothing to scroll (a pixel of rounding aside).
+    if (docHeight <= viewportHeight + 1) {
       return;
     }
 
@@ -76,24 +109,31 @@ export function useEngagementTracking(options = {}) {
   function handleScroll() {
     if (ticking) return;
     ticking = true;
+    const path = window.location.pathname;
     window.requestAnimationFrame(() => {
       ticking = false;
-      evaluateScrollDepth();
+      const scrollTop = readScrollTop();
+      const docHeight = readPageHeight();
+      const movedDown = hasMovedDown(scrollTop, docHeight);
+      // The visitor has moved on: this was the page before.
+      if (path !== window.location.pathname) return;
+      startPageView();
+      if (movedDown) evaluateScrollDepth(scrollTop, docHeight);
     });
   }
 
   function initScrollTracking() {
     if (scrollListenerAttached) return;
     window.addEventListener('scroll', handleScroll, { passive: true });
-    window.addEventListener('resize', handleScroll, { passive: true });
     scrollListenerAttached = true;
-    evaluateScrollDepth();
+    // A reload may have put the visitor back where they were.
+    lastScrollTop = readScrollTop();
+    lastPageHeight = readPageHeight();
   }
 
   function stopScrollTracking() {
     if (!scrollListenerAttached) return;
     window.removeEventListener('scroll', handleScroll);
-    window.removeEventListener('resize', handleScroll);
     scrollListenerAttached = false;
   }
 
@@ -155,11 +195,9 @@ export function useEngagementTracking(options = {}) {
   }
 
   function resetEngagementTracking() {
-    firedScrollMilestones = new Set();
-    highestScrollPercent = 0;
+    startPageView();
     seenSections.clear();
     observeSections();
-    evaluateScrollDepth();
   }
 
   onMounted(() => {
