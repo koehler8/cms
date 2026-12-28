@@ -10,9 +10,10 @@
       Organization snippet, mobile-chrome theme color) live here.
     -->
     <link rel="icon" href="/favicon.ico">
+    <%- appleTouchIconLink %>
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="<%= manifestThemeColor %>">
-    <script type="application/ld+json"><%- organizationJsonLd %></script>
+    <%- organizationScript %>
   </head>
   <!-- Google Analytics is loaded dynamically after user consent -->
   <body>

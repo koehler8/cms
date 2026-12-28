@@ -6,6 +6,7 @@ import { mount, flushPromises } from '@vue/test-utils';
 // at any moment (it is reactive — re-invoking it reflects the current refs).
 let lastHeadFactory = null;
 vi.mock('@unhead/vue', () => ({
+  injectHead: () => undefined,
   useHead: vi.fn((arg) => {
     lastHeadFactory = typeof arg === 'function' ? arg : () => arg;
   }),

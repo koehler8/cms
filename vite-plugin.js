@@ -27,6 +27,8 @@ import {
 import { validateExtensionManifests } from './scripts/lib/extension-manifests.mjs';
 import { inlinePageStyles, prepareSheet } from './scripts/ssg-build/pageStyles.mjs';
 import { createGoogleFontsFetcher, inlineGoogleFonts } from './scripts/ssg-build/googleFonts.mjs';
+import { shareImagePlugin } from './scripts/lib/share-image-plugin.mjs';
+import { siteName } from './src/utils/siteName.js';
 
 // ---- Helpers ----
 
@@ -123,13 +125,14 @@ function collectExtensionSetupFiles(extensionsDir) {
 
 function extractSiteMetadata(siteConfig) {
   const {
-    title: siteTitle = '',
     description: siteDescription = '',
     url: siteUrl = '',
     googleId: siteGoogleId = '',
     sameAs: siteSameAs = [],
     manifest: siteManifest = {},
+    organization: siteOrganization,
   } = siteConfig.site || {};
+  const siteTitle = siteName(siteConfig.site);
 
   const siteSameAsList = Array.isArray(siteSameAs)
     ? siteSameAs.map((v) => (typeof v === 'string' ? v.trim() : '')).filter(Boolean)
@@ -142,7 +145,7 @@ function extractSiteMetadata(siteConfig) {
     ? siteManifest.themeColor.trim()
     : '') || '#ffffff';
 
-  return { siteTitle, siteDescription, siteUrl, siteGoogleId, siteSameAsList, manifestThemeColor };
+  return { siteTitle, siteDescription, siteUrl, siteGoogleId, siteSameAsList, manifestThemeColor, siteOrganization };
 }
 
 const __filename = fileURLToPath(import.meta.url);
@@ -276,14 +279,17 @@ function renderTemplate(template, data) {
   // inside the script element (a `"` in a site title shipped to crawlers as
   // a literal &quot;), and raw interpolation risked </script> breakout.
   // JSON.stringify with `<` escaped is both valid JSON and script-safe.
-  const organizationJsonLd = JSON.stringify(
+  // `site.organization: false` leaves it out, for a site that describes itself
+  // (two records with different facts are worse than one).
+  const sameAs = data.siteSameAsList ?? [];
+  const organizationJsonLd = data.siteOrganization === false ? '' : JSON.stringify(
     {
       '@context': 'https://schema.org',
       '@type': 'Organization',
       name: data.site ?? '',
       url: data.siteUrl ?? '',
       logo: ABSOLUTE_LOGO,
-      sameAs: data.siteSameAsList ?? [],
+      ...(sameAs.length ? { sameAs } : {}),
     },
     null,
     2,
@@ -296,7 +302,12 @@ function renderTemplate(template, data) {
     canonicalBase,
     ABSOLUTE_LOGO,
     ABSOLUTE_OG_IMAGE,
-    organizationJsonLd,
+    organizationScript: organizationJsonLd
+      ? `<script type="application/ld+json">${organizationJsonLd}</script>`
+      : '',
+    appleTouchIconLink: data.hasAppleTouchIcon
+      ? '<link rel="apple-touch-icon" href="/apple-touch-icon.png">'
+      : '',
   };
 
   // Strip <% ... %> blocks (declarations are pre-computed above)
@@ -669,6 +680,20 @@ export default function cmsPlugin(options = {}) {
   // without per-environment config.
   let resolvedBuildOptions;
 
+  // What the index.html template is filled with. The home-screen icon is linked
+  // only when cms-generate-public-assets has made it: a link to a missing file
+  // is a 404 on every visit.
+  const templateData = () => ({
+    site: metadata.siteTitle,
+    siteDescription: metadata.siteDescription,
+    siteUrl: metadata.siteUrl,
+    siteGoogleId: metadata.siteGoogleId,
+    siteSameAsList: metadata.siteSameAsList,
+    siteOrganization: metadata.siteOrganization,
+    manifestThemeColor: metadata.manifestThemeColor,
+    hasAppleTouchIcon: fs.existsSync(path.join(siteRoot, 'public', 'apple-touch-icon.png')),
+  });
+
   const writeTempFiles = () => {
     // Write entry file (with optional external theme registrations)
     fs.writeFileSync(tempEntryPath, buildEntrySource(themePackages, extensionPackages, initialStateTrims), 'utf-8');
@@ -676,14 +701,7 @@ export default function cmsPlugin(options = {}) {
     // Write index.html with site metadata injected and script src pointing
     // at the entry file
     const template = readIndexTemplate(frameworkRoot);
-    const html = renderTemplate(template, {
-      site: metadata.siteTitle,
-      siteDescription: metadata.siteDescription,
-      siteUrl: metadata.siteUrl,
-      siteGoogleId: metadata.siteGoogleId,
-      siteSameAsList: metadata.siteSameAsList,
-      manifestThemeColor: metadata.manifestThemeColor,
-    });
+    const html = renderTemplate(template, templateData());
 
     const processed = html.replace(
       /<script\s+type="module"\s+src="\/src\/main\.js"\s*>\s*<\/script>/,
@@ -1454,14 +1472,7 @@ export default modules;
 
           try {
             const template = readIndexTemplate(frameworkRoot);
-            let html = renderTemplate(template, {
-              site: metadata.siteTitle,
-              siteDescription: metadata.siteDescription,
-              siteUrl: metadata.siteUrl,
-              siteGoogleId: metadata.siteGoogleId,
-              siteSameAsList: metadata.siteSameAsList,
-              manifestThemeColor: metadata.manifestThemeColor,
-            });
+            let html = renderTemplate(template, templateData());
 
             html = html.replace(
               /<script\s+type="module"\s+src="\/src\/main\.js"\s*>\s*<\/script>/,
@@ -1481,5 +1492,5 @@ export default modules;
     },
   };
 
-  return [vue(), cmsCore];
+  return [vue(), shareImagePlugin({ siteDir: siteDirOption }), cmsCore];
 }

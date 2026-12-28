@@ -95,6 +95,21 @@ version its render loop was copied from.
 | `extensions` | `[]` | Extension package names to register |
 | `initialStateTrims` | `[]` | Module paths exporting a hydration-payload trim hook (see below) |
 
+## Styles in the page
+
+A prerendered page brings the style rules it uses, so it can be painted as soon
+as its HTML is there. The full stylesheets load without holding the page back
+and take over before the app starts. A theme's `@import` of Google Fonts is
+replaced at build time with the font rules it points to; the font files
+themselves still come from Google. There is nothing to set up.
+
+`"inlineStyles": false` in `site.json` goes back to stylesheet links that load
+first. Use it when a page needs a style that depends on something the build
+cannot see: rules are chosen by the names in the page's HTML and embedded data,
+so a class that only a script from outside the site adds before the app starts
+arrives with the full stylesheet, a moment later. Use it also when the site is
+served with a Content-Security-Policy that forbids inline styles.
+
 ## Hydration payload
 
 Each prerendered page embeds the config it needs as `window.__INITIAL_STATE__`
@@ -105,12 +120,11 @@ page weight, so there are two levers.
 ### `site.trimInitialState` (default: on)
 
 Embeds only the current page's entry from `config.pages` rather than every
-page's, and marks the result `pagesPartial`. After hydration the full config is
-fetched once in the background — deferred to `requestIdleCallback`, since the
-current page has already rendered identically and the full config only matters
-once the reader navigates. If that fetch fails, the page stays as it is and the
-next navigation tries again; a navigation that cannot get its config loads the
-page from the server.
+page's, and marks the result `pagesPartial`. The full config is one file per
+locale, fetched once in the background: when the page has loaded and the browser
+is idle, or as soon as the visitor reaches for a link to another page. If that
+fetch fails, the page stays as it is and the next navigation tries again; a
+navigation that cannot get its config loads the page from the server.
 
 Set it to `false` to embed the whole config. That flag is the single, complete
 rollback for everything in this section.
@@ -177,6 +191,115 @@ site/content/
 All files use flat dot-notation keys in alphabetical order. The base locale (specified in `content.config.json`) is loaded first; other locale directories override only the keys they specify. Missing keys fall back to the base locale value.
 
 **Supported locales:** en, fr, es, de, ja, ko, pt, ru, tr, vi, id, zh, th, hi, fil
+
+### Search and sharing
+
+Everything here goes in `site.json` unless it says "page". Nothing is needed to
+start: picture sizes, icons, `WebSite` data and the manifest are made from what
+the site already has.
+
+```json
+{
+  "alternateName[0]": "Acme",
+  "contactClicks": true,
+  "image": "/img/share/home.jpg",
+  "imageAlt": "The Acme workshop in the morning sun",
+  "indexNow.key": "3f1c0a7e9b5d4e62a8c1d0f4b7e65a90",
+  "locale": "en_US",
+  "manifest.backgroundColor": "#0b1020",
+  "manifest.shortName": "Acme",
+  "manifest.themeColor": "#0b1020",
+  "name": "Acme Tools",
+  "organization": false,
+  "title": "Acme Tools | Hand tools made in Ohio"
+}
+```
+
+| Setting | What it does |
+|---|---|
+| `name` | The name without a tagline, for `og:site_name`, the `WebSite` and `Organization` data and the manifest. Default: `title`. |
+| `alternateName` | Other names the site goes by, one or a list. Part of the `WebSite` data. |
+| `organization` | `false` leaves out the site-wide `Organization` data. For a site that describes its business in its own `jsonld`. |
+| `locale` | Language and territory for `og:locale`, such as `en_US`. Used on pages in that language; a translation keeps its own code. |
+| `image`, `imageAlt` | The site's share picture and its description. Without `image` it is `/og-image.jpg`. |
+| `contactClicks` | Counts contact clicks, see below. |
+| `indexNow.key`, `indexNow.branch` | Tells search engines about new and changed pages, see below. |
+| `manifest.themeColor`, `manifest.backgroundColor` | Browser bar and splash colors (default: white). The theme's colors are not used. |
+
+On a page:
+
+```json
+{
+  "meta.image": "/img/share/about.jpg",
+  "meta.imageAlt": "Two people at a workbench",
+  "meta.lastmod": "2026-12-28",
+  "meta.shortTitle": "About",
+  "meta.title": "About Acme Tools: who makes your chisels"
+}
+```
+
+| Setting | What it does |
+|---|---|
+| `meta.image`, `meta.imageAlt` | The page's own share picture and its description. The site's `imageAlt` never describes a page's own picture. |
+| `meta.shortTitle` | The page's name in the breadcrumb data. Default: `meta.title`. |
+| `meta.lastmod` | The day the page's content last changed, `YYYY-MM-DD`, for the sitemap. Without it the sitemap names no date. |
+
+**Share pictures.** Put them in `site/assets/img/share/`;
+`cms-generate-public-assets` publishes them at `/img/share/<file>`, an address
+that stays the same from build to build. A picture in `public/` works too. The
+build reads width and height from the file. For a picture on another host, write
+`meta.imageWidth` and `meta.imageHeight` (or `imageWidth` / `imageHeight` in
+`site.json`) yourself.
+
+**Icons.** `cms-generate-public-assets` makes `apple-touch-icon.png` (180px),
+`icon-192.png` and `icon-512.png` from the favicon or a square
+`site/assets/img/logo.png`. It never enlarges, so a small logo gives fewer
+icons; a square `site/icon.png` of 512px or more gives all of them. A finished
+file of one of those names in `site/` is used as it is.
+
+**`WebSite` data** is on the home page unless the page, the site or a component
+already has a `WebSite` block of its own.
+
+#### Contact clicks
+
+`"contactClicks": true` counts clicks on phone, text and email links. To count
+booking pages, forms and a home search as well, list how their addresses begin
+instead of `true`:
+
+```json
+{
+  "contactClicks.booking[0]": "https://calendly.com/acme",
+  "contactClicks.form[0]": "/contact",
+  "contactClicks.homeSearch[0]": "https://search.example.com"
+}
+```
+
+| Event | Parameter |
+|---|---|
+| `contact_click` | `method`: `phone`, `text`, `email`, `booking` or `form` |
+| `home_search_click` | `kind`: `buy` or `rent` |
+
+An event never carries the number, the address or the words of the link. It
+needs `googleId` and follows the visitor's choice about analytics: no contact
+click is counted from the moment they decline.
+
+#### IndexNow
+
+[IndexNow](https://www.indexnow.org) tells Bing and other search engines (not
+Google) that a page is new or has changed. Set `"indexNow.key"` to 8 to 128
+letters, digits or dashes you make up, and run the command after the build:
+
+```json
+{ "scripts": { "build:ssg": "vite-ssg build && cms-indexnow" } }
+```
+
+It writes the key file into `dist/`, compares the new sitemap with the live
+one, and sends the addresses that are new or whose `meta.lastmod` changed. A page
+without `meta.lastmod` is sent once, when it is new. It sends only from an AWS
+Amplify build of `main` (or `indexNow.branch`); another host sets
+`CMS_INDEXNOW_PRODUCTION=1` in its production build. Previews, your own computer
+and drafts send nothing, and a failure never breaks the build.
+`npx cms-indexnow --dry-run` shows what would be sent.
 
 ### Analytics & consent
 
@@ -302,8 +425,11 @@ npx cms-create-extension my-extension
 # Static site generation (memory-bounded shards + blank-page gate)
 npx cms-ssg-build
 
-# Generate favicon.ico, logo.png, og-image.jpg from source assets
+# Generate favicon.ico, phone icons, logo.png, og-image.jpg and share pictures from source assets
 npx cms-generate-public-assets --site-dir ./site
+
+# Tell search engines about new and changed pages, after a build
+npx cms-indexnow --site-dir ./site --dry-run
 
 # Validate theme manifests (bundled + your site-local themes/)
 npx cms-validate-themes --site-dir ./site
@@ -354,6 +480,10 @@ Other `utils/*`, `composables/*`, `components/*`, `themes/*`, and
 | `VITE_APP_VERSION` | appInfo | Override the framework version string reported in the bundle |
 | `CMS_SITE_DIR` | generate-public-assets | Site directory path (build scripts) |
 | `FAVICON_BG` / `FAVICON_FG` | generate-public-assets | Fallback favicon/og colors (default: stable per-title pair) |
+| `CMS_INDEXNOW_PRODUCTION` | cms-indexnow | `1` marks a production build on a host other than AWS Amplify |
+| `INDEXNOW_SUBMIT_ALL` | cms-indexnow | `1` sends every address in the sitemap once, for a first notice |
+| `INDEXNOW_DRY_RUN` | cms-indexnow | `1` sends nothing |
+| `INDEXNOW_ENDPOINT` | cms-indexnow | Another address to send to, for tests |
 
 ## License
 

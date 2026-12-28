@@ -9,7 +9,8 @@
  *
  * Label resolution priority for each path prefix `/seg1/seg2/...`:
  *   1. A page in the inflated config whose `path` matches → its
- *      `meta.title`, falling back to a slug-derived title-case label.
+ *      `meta.shortTitle`, then its `meta.title`, falling back to a
+ *      slug-derived title-case label.
  *   2. Otherwise → the last segment formatted (`my-post-title` →
  *      `My Post Title`).
  *
@@ -50,9 +51,8 @@ function findPageByPath(pages, targetPath) {
 
 function resolveLabel(pages, prefixPath, lastSegment) {
   const page = findPageByPath(pages, prefixPath);
-  const explicitTitle = page?.meta?.title;
-  if (typeof explicitTitle === 'string' && explicitTitle.trim()) {
-    return explicitTitle.trim();
+  for (const title of [page?.meta?.shortTitle, page?.meta?.title]) {
+    if (typeof title === 'string' && title.trim()) return title.trim();
   }
   return titleCaseSlug(lastSegment) || lastSegment || '';
 }
