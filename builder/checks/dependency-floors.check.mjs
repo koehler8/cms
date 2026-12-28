@@ -14,15 +14,17 @@ export const FLOORS = {
   '@unhead/vue': ['2.1.19', 'in-range update 2.1.17 -> 2.1.19 (runtime dependency, 2.x major held)', '2026-12-07'],
   sharp: ['0.35.6', 'in-range update 0.35.5 -> 0.35.6 (runtime dependency)', '2026-12-07'],
   undici: ['7.30.5', 'in-range update 7.30.2 -> 7.30.5 (runtime dependency, 7.x major held)', '2026-12-07'],
-  vite: ['8.4.3', 'in-range update 8.4.1 -> 8.4.3 (peer + devDependency; raised from 8.4.1, set 2026-12-07)', '2026-12-14'],
-  vue: ['3.5.47', 'in-range update 3.5.45 -> 3.5.47 (peer + devDependency)', '2026-12-07'],
-  'vue-router': ['5.7.1', 'in-range update 5.6.1 -> 5.7.1 (peer + devDependency; raised from 5.6.1, set 2026-12-07)', '2026-12-14'],
+  vite: ['8.4.6', 'in-range update 8.4.3 -> 8.4.6 (peer + devDependency; raised from 8.4.3, set 2026-12-14)', '2026-12-28'],
+  vue: ['3.5.48', 'in-range update 3.5.47 -> 3.5.48 (peer + devDependency; raised from 3.5.47, set 2026-12-07)', '2026-12-28'],
+  'vue-router': ['5.7.7', 'in-range update 5.7.1 -> 5.7.7 (peer + devDependency; raised from 5.7.1, set 2026-12-14)', '2026-12-28'],
   canvas: ['3.2.5', 'in-range update 3.2.3 -> 3.2.5 (optionalDependency)', '2026-12-14'],
   vitest: ['5.1.2', 'in-range update 5.1.0 -> 5.1.2 (devDependency)', '2026-12-07'],
   '@vitest/coverage-v8': ['5.1.2', 'in-range update 5.1.0 -> 5.1.2 (devDependency)', '2026-12-07'],
-  '@vitejs/plugin-vue': ['6.1.1', 'in-range update 6.0.11 -> 6.1.1 (peer + devDependency)', '2026-12-07'],
+  '@vitejs/plugin-vue': ['6.1.2', 'in-range update 6.1.1 -> 6.1.2 (peer + devDependency; raised from 6.1.1, set 2026-12-07)', '2026-12-28'],
   terser: ['5.51.3', 'GHSA-6jpm-p5cq-9q44 (transitive: vite-ssg -> html-minifier-terser)', '2026-12-07'],
   ws: ['8.23.0', 'GHSA-37g9-w4hg-h9qr (transitive, dev tree: happy-dom)', '2026-12-07'],
+  ajv: ['8.21.0', 'in-range update 8.20.0 -> 8.21.0 (runtime dependency, lockfile only)', '2026-12-28'],
+  pinia: ['4.1.1', 'in-range update 4.1.0 -> 4.1.1 (runtime dependency, lockfile only)', '2026-12-28'],
 };
 
 function parse(v) {
