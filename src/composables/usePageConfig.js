@@ -1,9 +1,9 @@
-import { onServerPrefetch, ref, watch } from 'vue';
+import { getCurrentScope, onScopeDispose, onServerPrefetch, ref, watch } from 'vue';
 import {
   baseLocale as configBaseLocale,
   loadConfigData,
   mergeConfigTrees,
-  peekConfigSync,
+  takeConfigSync,
   resolveContentLocale,
 } from '../utils/loadConfig.js';
 import { readStoredLocale } from '../utils/webStorage.js';
@@ -30,6 +30,26 @@ function whenIdle(fn, timeout = 4000) {
   }
   const handle = setTimeout(fn, 1);
   return () => clearTimeout(handle);
+}
+
+// A load that starts this soon after a reload may not reload again if it fails.
+const RELOAD_GUARD_MS = 30_000;
+
+function documentAge() {
+  return typeof window === 'undefined' ? 0 : window.performance?.now?.() ?? 0;
+}
+
+// Load the current URL from the server. Returns false, doing nothing, when this
+// document is itself a fresh reload: whatever failed would fail again, and the
+// page would reload forever. `startedAt` is the document's age when the failed
+// load began, not when it failed, because a stalled request can take longer than
+// the guard to fail.
+function reloadDocument(startedAt) {
+  if (import.meta.env.SSR || typeof window === 'undefined') return false;
+  const [navigation] = window.performance?.getEntriesByType?.('navigation') || [];
+  if (navigation?.type === 'reload' && startedAt < RELOAD_GUARD_MS) return false;
+  window.location.reload();
+  return true;
 }
 
 function mergeWithSharedContent(sharedContent, pageSpecificContent) {
@@ -190,10 +210,13 @@ export function usePageConfig({ pageId, pagePath, locale, onPageLoaded } = {}) {
   }
 
   // soft: when true, keep the currently-rendered components visible while the
-  // new config loads (no blank-out). Used by the post-hydration locale
-  // reconcile so a saved-locale switch doesn't reintroduce a flash.
+  // new config loads (no blank-out), and keep the page as it is if the load
+  // fails. Used by both post-hydration reloads (see hydrateFromSyncCache), where
+  // the page on screen is already the right one for the route. Any other failed
+  // load leaves nothing valid to show, so the URL is loaded from the server.
   async function syncPage({ soft = false } = {}) {
     const requestId = ++activeRequest;
+    const startedAt = documentAge();
     const currentLocale = typeof locale === 'function' ? locale() : locale;
     const localeKey = (currentLocale || '').toString().toLowerCase() || 'default';
     const shouldReload = !cachedConfig || lastLocaleKey !== localeKey;
@@ -233,7 +256,20 @@ export function usePageConfig({ pageId, pagePath, locale, onPageLoaded } = {}) {
       } else if (import.meta.env.DEV) {
         console.error('[PageRenderer] Failed to load page configuration', error);
       }
-      currentPage.value = { id: '', path: '/', components: [], content: {}, meta: {}, draft: undefined };
+      // One failed request rejects the whole load, and requests do fail: a
+      // deploy removes the hashed files an open page points at, a connection
+      // drops, a crawler skips a file. The page a soft load would have replaced
+      // is complete, so it stays. hydrateFromSyncCache cleared lastLocaleKey,
+      // so the next navigation tries the full config again.
+      if (soft) return;
+      // The router has already put the new URL in the address bar, and its
+      // prerendered HTML names files that exist.
+      if (reloadDocument(startedAt)) return;
+      // `loadFailed` keeps usePageMeta from describing this empty page, whose
+      // path is a placeholder, as the homepage.
+      currentPage.value = {
+        id: '', path: '/', components: [], content: {}, meta: {}, draft: undefined, loadFailed: true,
+      };
       pageContent.value = {};
       if (typeof onPageLoaded === 'function') {
         onPageLoaded({ config: null, page: null, content: {} });
@@ -258,7 +294,7 @@ export function usePageConfig({ pageId, pagePath, locale, onPageLoaded } = {}) {
     const localeKey = (currentLocale || '').toString().toLowerCase() || 'default';
     const localeForConfig = localeKey === 'default' ? undefined : localeKey;
 
-    const primed = peekConfigSync(localeForConfig);
+    const primed = takeConfigSync(localeForConfig);
     if (!primed) return false;
 
     try {
@@ -349,6 +385,15 @@ export function usePageConfig({ pageId, pagePath, locale, onPageLoaded } = {}) {
       syncPage();
     },
   );
+
+  // A page that has been left must not act on what it was still loading: a late
+  // failure would reload the page that replaced it.
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      activeRequest += 1;
+      cancelIdleReload();
+    });
+  }
 
   return {
     siteData,

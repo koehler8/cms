@@ -108,7 +108,9 @@ Embeds only the current page's entry from `config.pages` rather than every
 page's, and marks the result `pagesPartial`. After hydration the full config is
 fetched once in the background — deferred to `requestIdleCallback`, since the
 current page has already rendered identically and the full config only matters
-once the reader navigates.
+once the reader navigates. If that fetch fails, the page stays as it is and the
+next navigation tries again; a navigation that cannot get its config loads the
+page from the server.
 
 Set it to `false` to embed the whole config. That flag is the single, complete
 rollback for everything in this section.

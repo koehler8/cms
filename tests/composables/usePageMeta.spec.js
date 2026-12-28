@@ -199,6 +199,19 @@ describe('usePageMeta', () => {
       expect(canonical).toBeUndefined();
     });
 
+    it('claims no URL, and no noindex, for a page whose config failed to load', () => {
+      setup(
+        { url: 'https://example.com' },
+        { id: '', path: '/', meta: {}, loadFailed: true },
+        { availableLocales: ['en', 'de'], baseLocale: 'en', locale: 'de' },
+      );
+
+      const head = readHead();
+      expect(head.link).toEqual([]);
+      expect(head.meta.find((m) => m.property === 'og:url')).toBeUndefined();
+      expect(head.meta.find((m) => m.name === 'robots')).toBeUndefined();
+    });
+
     it('does NOT emit canonical when site.url is missing', () => {
       setup(
         {},
