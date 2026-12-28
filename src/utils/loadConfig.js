@@ -450,10 +450,22 @@ export function primeConfigSync(locale, config) {
   _syncConfigCache.set(normalizeConfigCacheKey(locale), config);
 }
 
-// Retrieve a primed config synchronously, or null on a miss. Client-only fast
-// path used by usePageConfig; a miss falls back to the async loader.
+// Read a primed config synchronously, or null on a miss, leaving it in place.
 export function peekConfigSync(locale) {
   return _syncConfigCache.get(normalizeConfigCacheKey(locale)) || null;
+}
+
+// The same read for a page instance (usePageConfig); a miss falls back to the
+// async loader. A trimmed config describes only the route this document was
+// served for, so the first page instance is the only one that may use it: one
+// mounted later (moving between `/` and `/{locale}` routes mounts a new Home)
+// would render the landing page's content, or a 404, at another URL.
+export function takeConfigSync(locale) {
+  const primed = peekConfigSync(locale);
+  for (const [key, config] of _syncConfigCache) {
+    if (config.pagesPartial || config.sharedPartial) _syncConfigCache.delete(key);
+  }
+  return primed;
 }
 
 // The locale whose content `loadConfigData({ locale: explicitLocale })` will

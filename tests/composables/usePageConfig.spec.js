@@ -477,10 +477,76 @@ describe('usePageConfig — a config load that fails', () => {
     wrapper.unmount();
   });
 
-  it('never reloads for the first load of a document', async () => {
-    // Nothing was embedded, so there is no page to keep. A reload would run
-    // the same failing load again.
+  it('measures the reload guard from when the load began', async () => {
+    // A stalled request can fail long after the guard has passed. Judged by
+    // that moment, every reload would be followed by another.
+    primeConfigSync(undefined, partialAbout());
+    let failLoad;
+    loaderSpy.mockImplementation(() => new Promise((_, reject) => { failLoad = reject; }));
+    navigationType = 'reload';
+    documentAge = 1_000;
+
+    const wrapper = mountPage({ pagePath: '/about' });
+    await wrapper.setProps({ pagePath: '/' });
+    documentAge = 61_000;
+    failLoad(chunkError());
+    await settle();
+
+    expect(reloadSpy).not.toHaveBeenCalled();
+
+    wrapper.unmount();
+  });
+
+  // Moving between `/` and `/{locale}` routes mounts a new Home, so a language
+  // switch is the first load of a new instance, not a change of its props.
+  it('loads the page from the server when a language switch cannot get its config', async () => {
+    primeConfigSync(undefined, partialAbout());
     loaderSpy.mockRejectedValue(chunkError());
+
+    const landing = mountPage({ pagePath: '/about' });
+    landing.unmount();
+    const german = mountPage({ pagePath: '/about', locale: 'de' });
+    await settle();
+
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+
+    german.unmount();
+  });
+
+  it('uses the embedded page only for the first page instance', async () => {
+    primeConfigSync(undefined, partialAbout());
+    loaderSpy.mockRejectedValue(chunkError());
+
+    const landing = mountPage({ pagePath: '/about' });
+    landing.unmount();
+    // The embed holds only /about, so here it would select the 404 page.
+    const contact = mountPage({ pagePath: '/contact' });
+    await settle();
+
+    expect(contact.vm.currentPage.isNotFound).toBeUndefined();
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+
+    contact.unmount();
+  });
+
+  it('ignores a load that fails after its page was left', async () => {
+    primeConfigSync(undefined, partialAbout());
+    let failLoad;
+    loaderSpy.mockImplementation(() => new Promise((_, reject) => { failLoad = reject; }));
+
+    const wrapper = mountPage({ pagePath: '/about' });
+    await wrapper.setProps({ pagePath: '/' });
+    wrapper.unmount();
+    failLoad(chunkError());
+    await settle();
+
+    expect(reloadSpy).not.toHaveBeenCalled();
+  });
+
+  it('shows an empty page, marked as failed, when a fresh reload fails too', async () => {
+    loaderSpy.mockRejectedValue(chunkError());
+    navigationType = 'reload';
+    documentAge = 500;
 
     const wrapper = mountPage({ pagePath: '/about' });
     await settle();

@@ -9,6 +9,7 @@ section: Fixed
   page emptied itself and its canonical and hreflang links switched to the
   homepage's. Google rendered pages in that state and dropped them from its index
   as "Alternate page with proper canonical tag". The page now stays as it is and
-  the next navigation tries again. If a navigation itself cannot get its config,
-  the browser loads that page from the server instead of showing an empty one.
+  the next navigation tries again. If a navigation or a language switch cannot get
+  its config, the browser loads that page from the server instead of showing an
+  empty one.
   No site needs to change anything.
