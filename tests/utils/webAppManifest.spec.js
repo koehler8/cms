@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildWebAppManifest } from '../../src/utils/webAppManifest.js';
+import { buildWebAppManifest, shortenName } from '../../src/utils/webAppManifest.js';
 
 describe('buildWebAppManifest', () => {
   it('uses site.title as name when manifest.name is not set', () => {
@@ -17,12 +17,29 @@ describe('buildWebAppManifest', () => {
     expect(m.name).toBe('Site');
   });
 
-  it('truncates long titles for short_name', () => {
+  it('takes only whole words of a long title for short_name', () => {
     const m = buildWebAppManifest({
       site: { title: 'A Very Long Marketing Site Name' },
     });
     expect(m.short_name.length).toBeLessThanOrEqual(12);
-    expect(m.short_name).toBe('A Very Long ');
+    expect(m.short_name).toBe('A Very Long');
+  });
+
+  it.each([
+    ['Acme', 'Acme'],
+    ['Coastal Collective | Luxury homes', 'Coastal'],
+    ['Jamie Austin — California Broker', 'Jamie Austin'],
+    ['Real Estate of Mind', 'Real Estate'],
+    ['The City of Angels', 'The City'],
+    ['Metropolitan-Museum', 'Metropolitan-Museum'],
+    ['California Real Estate', 'California'],
+  ])('shortens %j to %j', (name, short) => {
+    expect(shortenName(name)).toBe(short);
+  });
+
+  it('prefers site.name to a title with a tagline', () => {
+    const m = buildWebAppManifest({ site: { name: 'Acme', title: 'Acme | Fine tools since 1950' } });
+    expect([m.name, m.short_name]).toEqual(['Acme', 'Acme']);
   });
 
   it('respects manifest.shortName override', () => {
@@ -63,7 +80,7 @@ describe('buildWebAppManifest', () => {
     expect(m.icons).toBeInstanceOf(Array);
     expect(m.icons[0].src).toBe('/favicon-256.png');
     expect(m.icons[0].sizes).toBe('256x256');
-    expect(m.icons[1].src).toBe('/favicon.ico');
+    expect(m.icons.map((i) => i.sizes.split(' ')[0])).toEqual(['256x256', '192x192', '512x512', '64x64']);
   });
 
   it('respects manifest.icons override', () => {
@@ -113,7 +130,7 @@ describe('buildWebAppManifest', () => {
 
   it('keeps every default icon that iconExists confirms', () => {
     const m = buildWebAppManifest({ site: { title: 'X' } }, { iconExists: () => true });
-    expect(m.icons.map((i) => i.src)).toEqual(['/favicon-256.png', '/favicon.ico']);
+    expect(m.icons.map((i) => i.src)).toEqual(['/favicon-256.png', '/icon-192.png', '/icon-512.png', '/favicon.ico']);
   });
 
   it('emits an empty icon list rather than missing files', () => {

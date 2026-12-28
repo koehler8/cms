@@ -165,4 +165,15 @@ describe('buildBreadcrumbList', () => {
     expect(list.itemListElement[0].item).toBe('https://example.com/de/');
     expect(list.itemListElement[1].item).toBe('https://example.com/de/about/');
   });
+
+  it('prefers a page’s short title to its title', () => {
+    const list = setup({
+      currentPage: { path: '/cities/malibu' },
+      pages: {
+        cities: { path: '/cities', meta: { title: 'All cities | Acme' } },
+        malibu: { path: '/cities/malibu', meta: { title: 'Living in Malibu: beaches and canyons | Acme', shortTitle: ' Malibu ' } },
+      },
+    });
+    expect(list.itemListElement.map((i) => i.name)).toEqual(['Home', 'All cities | Acme', 'Malibu']);
+  });
 });

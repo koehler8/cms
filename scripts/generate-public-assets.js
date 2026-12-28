@@ -1,5 +1,6 @@
 // scripts/generate-public-assets.js (run at build time)
-// Syncs favicon.ico, favicon-256.png, logo.png, and og-image.jpg for the site.
+// Syncs favicon.ico, the PNG icons, logo.png, og-image.jpg and the pages' share
+// pictures (assets/img/share/) for the site.
 //
 // Reads from CMS_SITE_DIR env var (e.g. /path/to/my-site/site/).
 // Assets are read from {CMS_SITE_DIR}/assets/, config from
@@ -10,6 +11,8 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { extractIcoFrame } from './lib/ico.mjs';
+import { writeSiteIcons } from './lib/site-icons.mjs';
+import { inflateFlatConfig } from '../src/utils/inflateFlatConfig.js';
 
 // dotenv is optional — without it, config comes from the process environment.
 try {
@@ -318,7 +321,7 @@ function renderOgImageBuffer(text, { width = 1200, height = 630, bg = '#000000',
   return canvas.toBuffer('image/jpeg', { quality: 0.9 });
 }
 
-function loadSiteTitle() {
+function loadSite() {
   const contentDir = path.join(CMS_SITE_DIR, 'content');
   const contentConfigPath = path.join(contentDir, 'content.config.json');
   let baseLocale = 'en';
@@ -330,36 +333,52 @@ function loadSiteTitle() {
   } catch { /* use default */ }
 
   const configPath = path.join(contentDir, baseLocale, 'site.json');
-  if (!fs.existsSync(configPath)) return '';
+  if (!fs.existsSync(configPath)) return {};
   try {
     const raw = fs.readFileSync(configPath, 'utf-8');
-    const parsed = JSON.parse(raw);
-    // Flat format: key is "title"; nested format: key is "site.title" or nested
-    const title = parsed?.title || parsed?.['site.title'] || parsed?.site?.title;
-    if (typeof title === 'string' && title.trim()) {
-      return title.trim();
+    const parsed = inflateFlatConfig(JSON.parse(raw));
+    // Flat format: key is "title"; older files nest everything under "site".
+    if (parsed && typeof parsed === 'object') {
+      return parsed.title || !parsed.site ? parsed : { ...parsed, ...parsed.site };
     }
   } catch (err) {
     console.warn(`⚠️  Could not read site config: ${configPath}`, err);
   }
-  return '';
+  return {};
+}
+
+// A page names its share picture as `meta.image: "img/share/<page>.jpg"`.
+// Bundled assets get a hashed address, and one that changes is no address for
+// a card someone else's app loads later, so these are published under the name
+// the page gives them.
+function publishSharePictures(publicDir) {
+  const source = path.join(CMS_SITE_DIR, 'assets', 'img', 'share');
+  if (!fs.existsSync(source)) return;
+  const target = path.join(publicDir, 'img', 'share');
+  fs.rmSync(target, { recursive: true, force: true });
+  fs.cpSync(source, target, {
+    recursive: true,
+    filter: (file) => fs.statSync(file).isDirectory() || /\.(jpe?g|png|webp)$/i.test(file),
+  });
+  console.log(`📸 Copied the share pictures from ${source} to ${target}`);
 }
 
 // The Web App Manifest names /favicon-256.png as its primary icon
 // (src/utils/webAppManifest.js). When the site ships its own favicon, build
-// that file from the site's own art: the favicon's 256px frame first (the
-// designed icon, no resampling), else a square logo scaled to fit. A
+// that file from the site's own art: a square master site/icon.png first, then
+// the favicon's 256px frame (the designed icon, no resampling), else a square logo scaled to fit. A
 // wordmark is never squashed into a square and a small favicon is never
 // upscaled. With neither, any stale copy is removed — the plugin lists only
 // icons that exist in public/, so the manifest falls back to favicon.ico.
 async function writeManifestIconFromSiteArt({ icoBuffer, logoSource, iconPath }) {
+  const master = resolveSiteAssetFile(['icon.png']);
   const frame = extractIcoFrame(icoBuffer, MANIFEST_ICON_SIZE);
-  if (frame?.format === 'png') {
+  if (!master && frame?.format === 'png') {
     fs.writeFileSync(iconPath, frame.data);
     console.log(`✅ Wrote ${iconPath} from the favicon's ${MANIFEST_ICON_SIZE}px frame`);
     return;
   }
-  if (frame?.format === 'rgba') {
+  if (!master && frame?.format === 'rgba') {
     const canvas = createCanvas(frame.width, frame.height);
     const ctx = canvas.getContext('2d');
     const imageData = ctx.createImageData(frame.width, frame.height);
@@ -370,21 +389,22 @@ async function writeManifestIconFromSiteArt({ icoBuffer, logoSource, iconPath })
     return;
   }
 
-  if (logoSource) {
+  const art = master || logoSource;
+  if (art) {
     try {
-      const logo = await loadImage(logoSource);
+      const logo = await loadImage(art);
       if (logo.width === logo.height) {
         const canvas = createCanvas(MANIFEST_ICON_SIZE, MANIFEST_ICON_SIZE);
         const ctx = canvas.getContext('2d');
         ctx.quality = 'best';
         ctx.drawImage(logo, 0, 0, MANIFEST_ICON_SIZE, MANIFEST_ICON_SIZE);
         fs.writeFileSync(iconPath, canvas.toBuffer('image/png'));
-        console.log(`✅ Wrote ${iconPath} from the ${logo.width}px square logo`);
+        console.log(`✅ Wrote ${iconPath} from the ${logo.width}px square ${master ? 'icon.png' : 'logo'}`);
         return;
       }
-      console.log(`   Logo is ${logo.width}x${logo.height}, not square — not used as the manifest icon`);
+      console.log(`   ${path.basename(art)} is ${logo.width}x${logo.height}, not square — not used as the manifest icon`);
     } catch (err) {
-      console.warn(`⚠️  Could not read logo ${logoSource} for the manifest icon`, err);
+      console.warn(`⚠️  Could not read ${art} for the manifest icon`, err);
     }
   }
 
@@ -392,12 +412,13 @@ async function writeManifestIconFromSiteArt({ icoBuffer, logoSource, iconPath })
   console.warn(
     `⚠️  No ${MANIFEST_ICON_SIZE}px manifest icon: favicon.ico has no ${MANIFEST_ICON_SIZE}px frame and there is no square logo.`
     + ` manifest.json will list favicon.ico only. Add a ${MANIFEST_ICON_SIZE}px frame to site/favicon.ico`
-    + ' or a square site/assets/img/logo.png to give installs a sharp icon.',
+    + ', a square site/icon.png or a square site/assets/img/logo.png to give installs a sharp icon.',
   );
 }
 
 async function generateFavicon() {
-  const siteTitle = loadSiteTitle() || 'X';
+  const site = loadSite();
+  const siteTitle = (typeof site.title === 'string' && site.title.trim()) || 'X';
   const letter = siteTitle.charAt(0).toUpperCase();
 
   const publicDir = PUBLIC_DIR;
@@ -430,6 +451,8 @@ async function generateFavicon() {
       console.warn(`⚠️  Failed to copy brand logo from ${logoSource}`, err);
     }
   }
+
+  publishSharePictures(publicDir);
 
   const ogSource = resolveSiteAssetFile(['og-image.jpg', 'og-image.jpeg']);
   const ogDest = path.join(publicDir, 'og-image.jpg');
@@ -469,6 +492,23 @@ async function generateFavicon() {
   const iconPath = path.join(publicDir, MANIFEST_ICON_FILE);
 
   const providedFavicon = resolveSiteAssetFile(['favicon.ico']);
+  const icons = await writeSiteIcons({
+    siteDir: CMS_SITE_DIR,
+    publicDir,
+    logo: logoSource,
+    background: typeof site.manifest?.backgroundColor === 'string' ? site.manifest.backgroundColor.trim() : '',
+    manifestIcons: !(Array.isArray(site.manifest?.icons) && site.manifest.icons.length),
+    // Without a favicon the tab shows the letter; the home screen shows the same.
+    drawn: providedFavicon || resolveSiteAssetFile(['icon.png']) ? undefined : (size) => renderLetterPng(letter, size, { bg, fg }),
+  });
+  for (const { file, from } of icons.written) console.log(`✅ Wrote ${path.join(publicDir, file)} from ${from}`);
+  if (icons.missing.length) {
+    console.warn(
+      `⚠️  Not made, because no icon of the site is large enough: ${icons.missing.join(', ')}.`
+      + ' Add a square site/icon.png of 512px or more.',
+    );
+  }
+
   if (providedFavicon) {
     fs.copyFileSync(providedFavicon, icoPath);
     console.log(`✅ Found existing favicon; copied from ${providedFavicon}`);

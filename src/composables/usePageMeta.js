@@ -1,10 +1,11 @@
 import { computed } from 'vue';
-import { useHead } from '@unhead/vue';
+import { injectHead, useHead } from '@unhead/vue';
 import { isPathDraft } from '../utils/draftMode.js';
 import { buildCanonicalUrl } from '../utils/canonicalUrl.js';
 import { buildSocialMeta } from '../utils/socialMeta.js';
 import { buildJsonLdScripts, toJsonLdString } from '../utils/jsonLd.js';
 import { buildBreadcrumbList } from '../utils/breadcrumbs.js';
+import { buildWebSite, defaultWebSitePlugin, DEFAULT_WEBSITE_KEY } from '../utils/webSiteJsonLd.js';
 import { availableLocales as configAvailableLocales, baseLocale as configBaseLocale } from '../utils/loadConfig.js';
 
 // Site-verification meta-tag names per platform. Authors set
@@ -161,6 +162,15 @@ export function usePageMeta({ siteData, currentPage, locale }) {
     return links;
   });
 
+  // The base locale's home page: the one page whose `WebSite` data counts.
+  const isSiteHome = computed(() => {
+    const path = (currentPage.value?.path || '/').trim().replace(/\/+$/, '');
+    const lang = localeValue.value.toLowerCase();
+    return !path && (!lang || lang === (configBaseLocale || '').toLowerCase());
+  });
+
+  injectHead()?.use(defaultWebSitePlugin);
+
   useHead(() => {
     const description = pageMetaDescription.value;
     const meta = [];
@@ -216,6 +226,17 @@ export function usePageMeta({ siteData, currentPage, locale }) {
       isDraft: isDraft.value,
       isNotFound: isNotFound.value,
     });
+
+    const webSite = isSiteHome.value
+      ? buildWebSite({ site: siteData.value?.site, homeUrl: canonicalHref.value })
+      : null;
+    if (webSite) {
+      script.push({
+        type: 'application/ld+json',
+        innerHTML: toJsonLdString(webSite),
+        key: DEFAULT_WEBSITE_KEY,
+      });
+    }
 
     // Auto-generated BreadcrumbList JSON-LD. Appended after any
     // author-supplied jsonld blocks so authors can override by emitting a
