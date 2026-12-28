@@ -1,4 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, it, expect } from 'vitest';
 import { checkLockfile } from '../../scripts/check-site-lockfile.mjs';
 
 // A minimal lockfile shaped like a real consumer site's: rolldown and sharp
@@ -85,6 +90,76 @@ describe('check-site-lockfile', () => {
     const lock = healthyLock();
     lock.packages['node_modules/sketchy'] = { version: '1.0.0', resolved: 'https://example.com/sketchy.tgz' };
     expect(checkLockfile(lock).join('\n')).toMatch(/resolves outside the npm registry/);
+  });
+
+  describe('a private package vendored as a tarball', () => {
+    const CONTENTS = 'the private package';
+    let siteDir;
+
+    beforeEach(() => {
+      siteDir = mkdtempSync(join(tmpdir(), 'site-lockfile-'));
+      execFileSync('git', ['init', '-q'], { cwd: siteDir });
+    });
+    afterEach(() => rmSync(siteDir, { recursive: true, force: true }));
+
+    const put = (path, contents = CONTENTS) => {
+      mkdirSync(dirname(join(siteDir, path)), { recursive: true });
+      writeFileSync(join(siteDir, path), contents);
+    };
+    const track = (path) => execFileSync('git', ['add', '--', path], { cwd: siteDir });
+    const lockWith = (resolved, extra = {}) => {
+      const lock = healthyLock();
+      const integrity = `sha512-${createHash('sha512').update(CONTENTS).digest('base64')}`;
+      lock.packages['node_modules/private-ext'] = { version: '1.0.0', resolved, integrity, ...extra };
+      return lock;
+    };
+
+    it('passes when git tracks it and its contents match the lockfile', () => {
+      put('vendor/private-ext-1.0.0.tgz');
+      track('vendor/private-ext-1.0.0.tgz');
+      expect(checkLockfile(lockWith('file:vendor/private-ext-1.0.0.tgz'), { siteDir })).toEqual([]);
+    });
+
+    it('flags one whose contents were changed', () => {
+      put('vendor/private-ext-1.0.0.tgz', 'something else');
+      track('vendor/private-ext-1.0.0.tgz');
+      expect(checkLockfile(lockWith('file:vendor/private-ext-1.0.0.tgz'), { siteDir })).toEqual([
+        expect.stringMatching(/private-ext is vendored as vendor\/private-ext-1\.0\.0\.tgz, but its contents do not match/),
+      ]);
+    });
+
+    it('flags one without integrity: nothing says which bytes were meant', () => {
+      put('vendor/private-ext-1.0.0.tgz');
+      track('vendor/private-ext-1.0.0.tgz');
+      const lock = lockWith('file:vendor/private-ext-1.0.0.tgz', { integrity: undefined });
+      expect(checkLockfile(lock, { siteDir }).join('\n')).toMatch(/do not match the lockfile's integrity/);
+    });
+
+    it('flags one that git does not track', () => {
+      put('vendor/private-ext-1.0.0.tgz');
+      expect(checkLockfile(lockWith('file:vendor/private-ext-1.0.0.tgz'), { siteDir }).join('\n')).toMatch(
+        /git does not track it/
+      );
+    });
+
+    it('flags one that is missing', () => {
+      expect(checkLockfile(lockWith('file:vendor/private-ext-1.0.0.tgz'), { siteDir }).join('\n')).toMatch(
+        /the file is missing/
+      );
+    });
+
+    it.each(['file:../elsewhere/private-ext-1.0.0.tgz', 'file:/tmp/private-ext-1.0.0.tgz', 'file:///tmp/private-ext-1.0.0.tgz'])(
+      'flags a tarball outside the repo: %s',
+      (resolved) => {
+        expect(checkLockfile(lockWith(resolved), { siteDir }).join('\n')).toMatch(/resolves outside the npm registry/);
+      }
+    );
+
+    it('accepts none when it is not told where the site is', () => {
+      expect(checkLockfile(lockWith('file:vendor/private-ext-1.0.0.tgz')).join('\n')).toMatch(
+        /resolves outside the npm registry/
+      );
+    });
   });
 
   it('flags a lockfile that is not v3', () => {
