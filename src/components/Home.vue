@@ -7,7 +7,7 @@
     />
   </template>
   <template v-else>
-    <a class="cms-skip-link" href="#main-content">Skip to main content</a>
+    <a class="cms-skip-link" href="#main-content" @click="skipPastHeader">Skip to main content</a>
     <IntroGate
       :enabled="introGateEnabled"
       v-bind="introGateProps"
@@ -35,6 +35,8 @@ import { computed, nextTick, provide, watch } from 'vue';
 import ComingSoonModal from '../components/ComingSoonModal.vue';
 import DraftGate from '../components/DraftGate.vue';
 import IntroGate from '../components/IntroGate.vue';
+
+import { skipPastHeader } from '../utils/skipLink.js';
 
 import { registry } from '../utils/componentRegistry.js';
 import { usePageConfig } from '../composables/usePageConfig.js';
@@ -146,7 +148,8 @@ watch(
 <style>
 /* Visually-hidden until focused. The skip link is the first focusable
    element on the page; pressing Tab once reveals it and Enter jumps
-   focus past the sticky header into <main>. WCAG 2.4.1 (Bypass Blocks). */
+   focus past the page's header (src/utils/skipLink.js), or to <main> on a
+   page without one. WCAG 2.4.1 (Bypass Blocks). */
 .cms-skip-link {
   position: absolute;
   top: 0;
@@ -175,7 +178,8 @@ watch(
 /* When the skip link sends focus to <main>, browsers don't render an
    outline on the [tabindex="-1"] element by default — strip it so the
    page doesn't get an unexpected ring around its main region. */
-#main-content:focus { outline: none; }
+#main-content:focus,
+[data-cms-skip-target]:focus { outline: none; }
 
 /* Sticky header offset for in-page anchor jumps and skip-link landing.
    Without this, the focused element is hidden under the sticky header

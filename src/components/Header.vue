@@ -35,33 +35,10 @@
               </slot>
           </a>
           <!--
-            Nav slot. Defaults to a horizontal <ul> of links built from
-            `content.header.navItems[]` (each entry: { text, href, target? }).
-            No items, no nav.
-
-            Below 720px the row collapses into a disclosure menu behind the
-            toggle button below. Before this existed the list was simply
-            display:none on narrow viewports, which left phone visitors with
-            no primary navigation at all.
+            The toggle stands before the list it opens, so that Tab goes from
+            the button into the links (WCAG 2.4.3). The open list is
+            positioned out of the row, so the order does not change the look.
           -->
-          <slot name="nav" :items="navItems">
-            <ul
-              v-if="navItems.length"
-              id="site-header-nav-menu"
-              ref="navMenuRef"
-              class="site-header__nav-list"
-              :class="{ 'site-header__nav-list--open': isNavOpen }"
-            >
-              <li v-for="(item, idx) in navItems" :key="`${item.href || item.text}-${idx}`">
-                <a
-                  :href="item.href"
-                  :target="item.target || null"
-                  :rel="item.target === '_blank' ? 'noopener noreferrer' : null"
-                  @click="closeNavMenu(null, 'selection')"
-                >{{ item.text }}</a>
-              </li>
-            </ul>
-          </slot>
           <button
             v-if="navItems.length && !hasNavSlot"
             ref="navToggleRef"
@@ -91,6 +68,34 @@
               />
             </svg>
           </button>
+          <!--
+            Nav slot. Defaults to a horizontal <ul> of links built from
+            `content.header.navItems[]` (each entry: { text, href, target? }).
+            No items, no nav.
+
+            Below 720px the row collapses into a disclosure menu behind the
+            toggle button below. Before this existed the list was simply
+            display:none on narrow viewports, which left phone visitors with
+            no primary navigation at all.
+          -->
+          <slot name="nav" :items="navItems">
+            <ul
+              v-if="navItems.length"
+              id="site-header-nav-menu"
+              ref="navMenuRef"
+              class="site-header__nav-list"
+              :class="{ 'site-header__nav-list--open': isNavOpen }"
+            >
+              <li v-for="(item, idx) in navItems" :key="`${item.href || item.text}-${idx}`">
+                <a
+                  :href="item.href"
+                  :target="item.target || null"
+                  :rel="item.target === '_blank' ? 'noopener noreferrer' : null"
+                  @click="closeNavMenu(null, 'selection')"
+                >{{ item.text }}</a>
+              </li>
+            </ul>
+          </slot>
           <div v-if="hasHeaderActions || showLocaleLinks || hasActionsSlot" class="site-header__actions">
             <!-- Site-provided extra actions, rendered before the locale dropdown. -->
             <slot name="actions" />
