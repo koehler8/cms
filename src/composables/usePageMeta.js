@@ -67,6 +67,10 @@ export function usePageMeta({ siteData, currentPage, locale }) {
     isPathDraft(siteData.value, currentPage.value?.path, currentPage.value),
   );
   const isNotFound = computed(() => Boolean(currentPage.value?.isNotFound));
+  // The page's config could not be loaded (usePageConfig). Its URL is unknown
+  // here, so nothing may claim one. It gets no `noindex` either: the page itself
+  // is fine, and a crawler that hit one failed request must not drop it.
+  const isLoadFailed = computed(() => Boolean(currentPage.value?.loadFailed));
 
   const pageMetaTitle = computed(() => {
     const page = currentPage.value;
@@ -107,10 +111,11 @@ export function usePageMeta({ siteData, currentPage, locale }) {
 
   // Canonical URL — base-locale URLs have no prefix; non-base locales get
   // /{locale}/path. Drafts and 404s skip canonical (the URL itself isn't
-  // authoritative for gated/missing content). Sites without a configured
-  // site.url skip too — we can't build an absolute URL.
+  // authoritative for gated/missing content), and so does a page whose config
+  // failed to load. Sites without a configured site.url skip too — we can't
+  // build an absolute URL.
   const canonicalHref = computed(() => {
-    if (isDraft.value || isNotFound.value) return '';
+    if (isDraft.value || isNotFound.value || isLoadFailed.value) return '';
     if (!siteUrl.value) return '';
     return buildCanonicalUrl({
       siteUrl: siteUrl.value,
@@ -126,7 +131,7 @@ export function usePageMeta({ siteData, currentPage, locale }) {
   // an `x-default` pointing at the base-locale URL (Google's preferred
   // pattern for sites without explicit geo-targeting).
   const hreflangLinks = computed(() => {
-    if (isDraft.value || isNotFound.value) return [];
+    if (isDraft.value || isNotFound.value || isLoadFailed.value) return [];
     if (!siteUrl.value) return [];
     if (!Array.isArray(configAvailableLocales) || configAvailableLocales.length <= 1) return [];
     const path = currentPage.value?.path || '/';

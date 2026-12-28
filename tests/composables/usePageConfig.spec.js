@@ -313,6 +313,187 @@ describe('usePageConfig — trimmed (partial) embedded config', () => {
   });
 });
 
+// A background load fails for ordinary reasons: a deploy removed the hashed
+// file this page's build points at, the connection dropped, or a crawler
+// skipped the request. The page on screen is complete and correct either way.
+describe('usePageConfig — a config load that fails', () => {
+  let loaderSpy;
+  let reloadSpy;
+  let navigationType;
+  let documentAge;
+  let idleQueue;
+  let realRIC;
+  let realCIC;
+
+  const site = { title: 'My Site', url: 'https://example.com' };
+  const fullTwoPage = () => ({
+    site,
+    shared: { content: {} },
+    pages: {
+      home: { path: '/', components: [{ name: 'Hero', enabled: true }], content: {}, meta: {} },
+      about: { path: '/about', components: [{ name: 'AboutBody', enabled: true }], content: {}, meta: {} },
+    },
+  });
+  // What the server embeds on /about.
+  const partialAbout = () => {
+    const cfg = fullTwoPage();
+    return { site: cfg.site, shared: cfg.shared, pages: { about: cfg.pages.about }, pagesPartial: true };
+  };
+  const chunkError = () => new TypeError('Failed to fetch dynamically imported module');
+
+  const settle = async () => {
+    await flushPromises();
+    await nextTick();
+  };
+  const runIdle = async () => {
+    const queued = idleQueue;
+    idleQueue = [];
+    for (const fn of queued) if (typeof fn === 'function') fn();
+    await settle();
+  };
+
+  beforeEach(() => {
+    try { localStorage.clear(); } catch { /* no-op */ }
+    loaderSpy = vi.fn();
+    setConfigLoader({ loadConfigData: loaderSpy, availableLocales: ['en', 'de'], baseLocale: 'en' });
+    idleQueue = [];
+    realRIC = window.requestIdleCallback;
+    realCIC = window.cancelIdleCallback;
+    window.requestIdleCallback = (fn) => idleQueue.push(fn);
+    window.cancelIdleCallback = (handle) => { idleQueue[handle - 1] = null; };
+
+    reloadSpy = vi.spyOn(window.location, 'reload').mockImplementation(() => {});
+    navigationType = 'navigate';
+    documentAge = 60_000;
+    vi.spyOn(performance, 'getEntriesByType').mockImplementation((type) => (
+      type === 'navigation' ? [{ type: navigationType }] : []
+    ));
+    vi.spyOn(performance, 'now').mockImplementation(() => documentAge);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    try { localStorage.clear(); } catch { /* no-op */ }
+    window.requestIdleCallback = realRIC;
+    window.cancelIdleCallback = realCIC;
+  });
+
+  it('keeps the rendered page when the background load fails', async () => {
+    primeConfigSync(undefined, partialAbout());
+    loaderSpy.mockRejectedValue(chunkError());
+
+    const wrapper = mountPage({ pagePath: '/about' });
+    await runIdle();
+
+    expect(loaderSpy).toHaveBeenCalledTimes(1);
+    expect(wrapper.vm.componentKeys.map((c) => c.name)).toEqual(['AboutBody']);
+    // usePageMeta builds the canonical from this path: resetting it to '/'
+    // told search engines that every such page was a copy of the homepage.
+    expect(wrapper.vm.currentPage.id).toBe('about');
+    expect(wrapper.vm.currentPage.path).toBe('/about');
+    expect(wrapper.vm.isLoading).toBe(false);
+    expect(wrapper.vm.loadError).toBe(null);
+    expect(reloadSpy).not.toHaveBeenCalled();
+
+    wrapper.unmount();
+  });
+
+  it('keeps the rendered language when switching to the saved one fails', async () => {
+    primeConfigSync(undefined, partialAbout());
+    localStorage.setItem('cms_locale', 'de');
+    loaderSpy.mockRejectedValue(chunkError());
+
+    const wrapper = mountPage({ pagePath: '/about' });
+    await settle();
+
+    expect(loaderSpy).toHaveBeenCalledTimes(1);
+    expect(wrapper.vm.componentKeys.map((c) => c.name)).toEqual(['AboutBody']);
+    expect(wrapper.vm.currentPage.path).toBe('/about');
+    expect(wrapper.vm.contentLocale).toBe('en');
+
+    wrapper.unmount();
+  });
+
+  it('tries the full config again on the next navigation', async () => {
+    primeConfigSync(undefined, partialAbout());
+    loaderSpy.mockRejectedValueOnce(chunkError()).mockResolvedValue(fullTwoPage());
+
+    const wrapper = mountPage({ pagePath: '/about' });
+    await runIdle();
+    await wrapper.setProps({ pagePath: '/' });
+    await settle();
+
+    expect(loaderSpy).toHaveBeenCalledTimes(2);
+    expect(wrapper.vm.componentKeys.map((c) => c.name)).toEqual(['Hero']);
+    expect(reloadSpy).not.toHaveBeenCalled();
+
+    wrapper.unmount();
+  });
+
+  it('loads the page from the server when a navigation cannot get its config', async () => {
+    primeConfigSync(undefined, partialAbout());
+    loaderSpy.mockRejectedValue(chunkError());
+
+    const wrapper = mountPage({ pagePath: '/about' });
+    await wrapper.setProps({ pagePath: '/' });
+    await settle();
+
+    // The address bar already shows the new page, so a reload fetches it.
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+
+    wrapper.unmount();
+  });
+
+  it('does not reload again straight after a reload', async () => {
+    primeConfigSync(undefined, partialAbout());
+    loaderSpy.mockRejectedValue(chunkError());
+    navigationType = 'reload';
+    documentAge = 2_000;
+
+    const wrapper = mountPage({ pagePath: '/about' });
+    await wrapper.setProps({ pagePath: '/' });
+    await settle();
+
+    expect(reloadSpy).not.toHaveBeenCalled();
+    expect(wrapper.vm.currentPage.loadFailed).toBe(true);
+    expect(wrapper.vm.loadError).toBeInstanceOf(Error);
+
+    wrapper.unmount();
+  });
+
+  it('reloads for a navigation made later in a reloaded document', async () => {
+    primeConfigSync(undefined, partialAbout());
+    loaderSpy.mockRejectedValue(chunkError());
+    navigationType = 'reload';
+
+    const wrapper = mountPage({ pagePath: '/about' });
+    await wrapper.setProps({ pagePath: '/' });
+    await settle();
+
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+
+    wrapper.unmount();
+  });
+
+  it('never reloads for the first load of a document', async () => {
+    // Nothing was embedded, so there is no page to keep. A reload would run
+    // the same failing load again.
+    loaderSpy.mockRejectedValue(chunkError());
+
+    const wrapper = mountPage({ pagePath: '/about' });
+    await settle();
+
+    expect(reloadSpy).not.toHaveBeenCalled();
+    expect(wrapper.vm.componentKeys).toEqual([]);
+    expect(wrapper.vm.currentPage.loadFailed).toBe(true);
+    expect(wrapper.vm.loadError).toBeInstanceOf(Error);
+
+    wrapper.unmount();
+  });
+});
+
 describe('config sync cache (primeConfigSync / peekConfigSync)', () => {
   beforeEach(() => {
     setConfigLoader({ loadConfigData: vi.fn(), availableLocales: [], baseLocale: 'en' });

@@ -32,6 +32,20 @@ function whenIdle(fn, timeout = 4000) {
   return () => clearTimeout(handle);
 }
 
+// How long after a reload a failed navigation may not reload again.
+const RELOAD_GUARD_MS = 30_000;
+
+// Load the current URL from the server. Returns false, doing nothing, when this
+// document is itself a fresh reload: whatever failed then would fail again, and
+// a site that navigates on its own at startup would reload forever.
+function reloadDocument() {
+  if (typeof window === 'undefined') return false;
+  const [navigation] = window.performance?.getEntriesByType?.('navigation') || [];
+  if (navigation?.type === 'reload' && window.performance.now() < RELOAD_GUARD_MS) return false;
+  window.location.reload();
+  return true;
+}
+
 function mergeWithSharedContent(sharedContent, pageSpecificContent) {
   const base = sharedContent && typeof sharedContent === 'object' ? sharedContent : {};
   const overrides = pageSpecificContent && typeof pageSpecificContent === 'object' ? pageSpecificContent : {};
@@ -190,9 +204,12 @@ export function usePageConfig({ pageId, pagePath, locale, onPageLoaded } = {}) {
   }
 
   // soft: when true, keep the currently-rendered components visible while the
-  // new config loads (no blank-out). Used by the post-hydration locale
-  // reconcile so a saved-locale switch doesn't reintroduce a flash.
-  async function syncPage({ soft = false } = {}) {
+  // new config loads (no blank-out), and keep the page as it is if the load
+  // fails. Used by both post-hydration reloads (see hydrateFromSyncCache), where
+  // the page on screen is already the right one for the route.
+  // navigation: when true, the route changed, so a failed load leaves nothing
+  // valid to show and the new URL is loaded from the server instead.
+  async function syncPage({ soft = false, navigation = false } = {}) {
     const requestId = ++activeRequest;
     const currentLocale = typeof locale === 'function' ? locale() : locale;
     const localeKey = (currentLocale || '').toString().toLowerCase() || 'default';
@@ -233,7 +250,20 @@ export function usePageConfig({ pageId, pagePath, locale, onPageLoaded } = {}) {
       } else if (import.meta.env.DEV) {
         console.error('[PageRenderer] Failed to load page configuration', error);
       }
-      currentPage.value = { id: '', path: '/', components: [], content: {}, meta: {}, draft: undefined };
+      // One failed request rejects the whole load, and requests do fail: a
+      // deploy removes the hashed files an open page points at, a connection
+      // drops, a crawler skips a file. The page a soft load would have replaced
+      // is complete, so it stays. hydrateFromSyncCache cleared lastLocaleKey,
+      // so the next navigation tries the full config again.
+      if (soft) return;
+      // The router has already put the new URL in the address bar, and its
+      // prerendered HTML names files that exist.
+      if (navigation && reloadDocument()) return;
+      // `loadFailed` keeps usePageMeta from describing this empty page, whose
+      // path is a placeholder, as the homepage.
+      currentPage.value = {
+        id: '', path: '/', components: [], content: {}, meta: {}, draft: undefined, loadFailed: true,
+      };
       pageContent.value = {};
       if (typeof onPageLoaded === 'function') {
         onPageLoaded({ config: null, page: null, content: {} });
@@ -346,7 +376,7 @@ export function usePageConfig({ pageId, pagePath, locale, onPageLoaded } = {}) {
       // lastLocaleKey.
       cancelIdleReload();
       cancelIdleReload = () => {};
-      syncPage();
+      syncPage({ navigation: true });
     },
   );
 
