@@ -25,6 +25,8 @@ import {
   reconcileVariantCache,
 } from './scripts/image-variants/index.js';
 import { validateExtensionManifests } from './scripts/lib/extension-manifests.mjs';
+import { inlinePageStyles, prepareSheet } from './scripts/ssg-build/pageStyles.mjs';
+import { createGoogleFontsFetcher, inlineGoogleFonts } from './scripts/ssg-build/googleFonts.mjs';
 import { shareImagePlugin } from './scripts/lib/share-image-plugin.mjs';
 import { siteName } from './src/utils/siteName.js';
 
@@ -213,7 +215,7 @@ function buildEntrySource(themePackages = [], extensionPackages = [], trimSpecs 
   // singletons are initialized.
   return `
 import { setConfigLoader } from '@koehler8/cms/utils/loadConfig';
-import { setSiteStyleLoader } from '@koehler8/cms/utils/siteStyles';
+import { setSiteStyleLoader, activateLateStyles } from '@koehler8/cms/utils/siteStyles';
 import { setAssetResolver } from '@koehler8/cms/utils/assetResolver';
 import { setSiteComponents } from '@koehler8/cms/utils/componentRegistry';
 ${needsThemeRegister ? `import { registerTheme } from '@koehler8/cms/themes/themeLoader';` : ''}
@@ -238,7 +240,9 @@ ${themeRegistrations}
 ${extRegistrations}
 ${trimRegistrations}
 
-const { createCmsApp } = await import('@koehler8/cms/app');
+// Mounting waits for the stylesheets the page loads without blocking (see
+// scripts/ssg-build/pageStyles.mjs), as a module script waits for blocking ones.
+const [{ createCmsApp }] = await Promise.all([import('@koehler8/cms/app'), activateLateStyles()]);
 export const createApp = createCmsApp();
 `;
 }
@@ -488,6 +492,65 @@ export function slimSsrManifestFile(buildOptions, outDir) {
   return true;
 }
 
+// The browser build's content, one module per locale. A page needs the text of
+// the others only when the visitor moves on, and then all of it, because the
+// config is one object: that is one request here, not one per page. Paths are
+// given as `/content/<locale>/…`, the shape createConfigLoader looks for;
+// content.config.json travels with the base locale, which every load needs.
+const VIRTUAL_CONTENT_PREFIX = 'virtual:cms-content/';
+
+export function listContentFiles(contentDir) {
+  const files = [];
+  const walk = (dir, rel) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((x, y) => (x.name < y.name ? -1 : 1))) {
+      const next = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) walk(path.join(dir, entry.name), next);
+      else if (entry.name.endsWith('.json')) files.push(next);
+    }
+  };
+  if (fs.existsSync(contentDir)) walk(contentDir, '');
+  return files;
+}
+
+export function groupContentFiles(files, baseLocale) {
+  const groups = new Map();
+  for (const file of files) {
+    const locale = file.includes('/') ? file.slice(0, file.indexOf('/')) : baseLocale;
+    if (!groups.has(locale)) groups.set(locale, []);
+    groups.get(locale).push(file);
+  }
+  return groups;
+}
+
+export function buildContentModuleSource(files) {
+  return `${files.map((file, i) => `import f${i} from ${JSON.stringify(`@cms-site/content/${file}`)};`).join('\n')}
+export default { ${files.map((file, i) => `${JSON.stringify(file)}: f${i}`).join(', ')} };
+`;
+}
+
+function buildContentMapSource(groups) {
+  return `const allModules = {};
+${[...groups].map(([locale, files], i) => `const load${i} = () => import(${JSON.stringify(VIRTUAL_CONTENT_PREFIX + locale)});
+for (const file of ${JSON.stringify(files)}) allModules['/content/' + file] = () => load${i}().then((m) => ({ default: m.default[file] }));`).join('\n')}`;
+}
+
+// Reads the stylesheets of a finished client build for inlinePageStyles, each
+// one once. `base` is Vite's public base, which the links in a page start with.
+export function createSheetReader(clientDir, base = '/') {
+  const sheets = new Map();
+  return (href) => {
+    if (!sheets.has(href)) {
+      let sheet = null;
+      if (href.startsWith(base) && !href.startsWith('//')) {
+        const file = path.join(clientDir, decodeURIComponent(href.slice(base.length).split(/[?#]/)[0]));
+        if (fs.existsSync(file)) sheet = prepareSheet(fs.readFileSync(file, 'utf8'), href);
+      }
+      sheets.set(href, sheet);
+    }
+    return sheets.get(href);
+  };
+}
+
 // List every *.vue basename under a directory (recursive). Mirrors the
 // import.meta.glob discovery the runtime registries use.
 function collectVueBasenames(dir) {
@@ -604,6 +667,15 @@ export default function cmsPlugin(options = {}) {
   // shared minimal context, not the object buildEnd/closeBundle see, so a
   // property stashed on `this` in one hook is invisible in the others.
   let isDevServer = false;
+  // Vite's public base and the client build's output directory, for the pages'
+  // stylesheets. Not set by the SSR build, whose outDir is vite-ssg's own.
+  let publicBase = '/';
+  let clientOutDir;
+  let readSheet;
+  let fetchGoogleFonts;
+  // `site.inlineStyles: false` keeps blocking stylesheet links and the themes'
+  // Google Fonts @imports.
+  const inlinesStyles = () => siteConfig?.site?.inlineStyles !== false;
   // The current build's resolved `build` options, for writeBundle on a Vite
   // without per-environment config.
   let resolvedBuildOptions;
@@ -872,6 +944,7 @@ export default function cmsPlugin(options = {}) {
       const extensionSetupFiles = collectExtensionSetupFiles(extensionsDir);
 
       const isTestEnv = process.env.VITEST === 'true';
+      const siteOnPageRendered = userConfig?.ssgOptions?.onPageRendered;
 
       return {
         resolve: {
@@ -973,6 +1046,21 @@ export default function cmsPlugin(options = {}) {
           // more predictable on large multi-locale sites. This is a mitigation,
           // not the bound; see SSG-MEMORY-PLAN.md for the durable fix.
           concurrency: 8,
+          // Every page brings the styles it uses (scripts/ssg-build/pageStyles.mjs).
+          async onPageRendered(route, html, appCtx) {
+            const page = await siteOnPageRendered?.(route, html, appCtx) || html;
+            if (!inlinesStyles()) return page;
+            if (!readSheet) {
+              // A `--build-once` shard renders into its own directory from a
+              // client build that is somewhere else.
+              const handoff = process.env.CMS_SSG_BUILD_ONCE_HANDOFF;
+              readSheet = createSheetReader(
+                handoff ? JSON.parse(fs.readFileSync(handoff, 'utf8')).clientOut : clientOutDir,
+                publicBase,
+              );
+            }
+            return inlinePageStyles(page, readSheet);
+          },
           // After vite-ssg pre-renders every route, copy the rendered
           // dist/404/index.html to dist/404.html — the not-found target
           // hosts point their catch-all at. (GitHub-Pages-style hosts
@@ -1037,15 +1125,20 @@ export default function cmsPlugin(options = {}) {
     },
 
     resolveId(id) {
-      if (VIRTUAL_IDS.has(id)) {
+      if (VIRTUAL_IDS.has(id) || id.startsWith(VIRTUAL_CONTENT_PREFIX)) {
         return resolved(id);
       }
       return null;
     },
 
-    async load(id) {
+    async load(id, options) {
       if (!isResolvedVirtual(id)) return null;
       const virtualId = id.slice(1); // strip leading \0
+
+      if (virtualId.startsWith(VIRTUAL_CONTENT_PREFIX)) {
+        const groups = groupContentFiles(listContentFiles(path.join(siteDir, 'content')), baseLocale);
+        return buildContentModuleSource(groups.get(virtualId.slice(VIRTUAL_CONTENT_PREFIX.length)) || []);
+      }
 
       if (virtualId === VIRTUAL_THEME_VARS) {
         // Build a stylesheet by deriving CSS variables from each registered
@@ -1104,9 +1197,14 @@ export default function cmsPlugin(options = {}) {
       }
 
       if (virtualId === VIRTUAL_CONFIG) {
+        // The dev server and the server build read files one by one, as they
+        // are asked for; only a visitor's browser pays per request.
+        const contentMap = isDevServer || options?.ssr
+          ? "const allModules = import.meta.glob('@cms-site/content/**/*.json');"
+          : buildContentMapSource(groupContentFiles(listContentFiles(path.join(siteDir, 'content')), baseLocale));
         return `
 import { createConfigLoader } from '@koehler8/cms/utils/loadConfig';
-const allModules = import.meta.glob('@cms-site/content/**/*.json');
+${contentMap}
 const loader = createConfigLoader(allModules);
 export const loadConfigData = loader.loadConfigData;
 export const mergeConfigTrees = loader.mergeConfigTrees;
@@ -1159,6 +1257,14 @@ export default modules;
       // the hash. enforce: 'pre' on this plugin runs the transform before
       // Vite's built-in JSON plugin converts the file to a JS module.
       if (!id) return null;
+      if (!isDevServer && code.includes('fonts.googleapis.com') && /\.css(?:$|\?)|[?&]type=style/.test(id) && inlinesStyles()) {
+        fetchGoogleFonts ??= createGoogleFontsFetcher({
+          cacheDir: path.join(siteRoot, 'node_modules', '.cache', '@koehler8', 'cms', 'google-fonts'),
+          warn: (message) => this.warn(`[@koehler8/cms] ${message}`),
+        });
+        const withFonts = await inlineGoogleFonts(code, fetchGoogleFonts);
+        return withFonts == null ? null : { code: withFonts, map: null };
+      }
       const idPath = id.split('?')[0];
       if (!idPath.endsWith('/site.json')) return null;
       if (!idPath.includes(`${path.sep}content${path.sep}`) && !idPath.includes('/content/')) {
@@ -1216,6 +1322,10 @@ export default modules;
 
     configResolved(resolvedConfig) {
       resolvedBuildOptions = resolvedConfig?.build;
+      publicBase = resolvedConfig?.base || '/';
+      if (!resolvedBuildOptions?.ssr) {
+        clientOutDir = path.resolve(resolvedConfig?.root || viteRoot || siteRoot, resolvedBuildOptions?.outDir || 'dist');
+      }
 
       // Write temp files as soon as config is resolved so vite-ssg's
       // detectEntry (which runs before Vite's build lifecycle) finds them.

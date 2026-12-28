@@ -232,6 +232,44 @@ describe('usePageConfig — trimmed (partial) embedded config', () => {
     wrapper.unmount();
   });
 
+  it('waits for the page to finish loading before it waits for idle', async () => {
+    const state = vi.spyOn(document, 'readyState', 'get').mockReturnValue('interactive');
+    primeConfigSync(undefined, partialHome());
+    loaderSpy.mockResolvedValue(fullTwoPage());
+    const wrapper = mountPage({ pagePath: '/' });
+    expect(idleQueue).toHaveLength(0);
+    window.dispatchEvent(new Event('load'));
+    state.mockRestore();
+    expect(idleQueue).toHaveLength(1);
+    await runIdle();
+    expect(loaderSpy).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it('starts at once when the visitor reaches for a link to another page', async () => {
+    primeConfigSync(undefined, partialHome());
+    loaderSpy.mockResolvedValue(fullTwoPage());
+    const wrapper = mountPage({ pagePath: '/' });
+    const reachFor = (href) => {
+      const link = document.createElement('a');
+      link.href = href;
+      link.innerHTML = '<span>go</span>';
+      document.body.append(link);
+      link.firstChild.dispatchEvent(new Event('pointerover', { bubbles: true }));
+      link.remove();
+    };
+    reachFor('https://elsewhere.test/about');
+    reachFor(`${window.location.pathname}#here`);
+    expect(loaderSpy).not.toHaveBeenCalled();
+    reachFor('/about');
+    expect(loaderSpy).toHaveBeenCalledTimes(1);
+    // Once: neither a second link nor the idle turn asks again.
+    reachFor('/about');
+    await runIdle();
+    expect(loaderSpy).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
   it('reloads on sharedPartial alone, when pagesPartial is absent', async () => {
     // The site trim fires even on a route whose page id is ambiguous, and such
     // a route gets no pagesPartial at all. Without its own clause here the

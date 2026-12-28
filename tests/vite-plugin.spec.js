@@ -403,7 +403,7 @@ describe('buildEntrySource — initialStateTrims', () => {
     // hook registry and every payload ships untrimmed, silently.
     const src = buildEntrySource([], [], ['./a.js', './b.js']);
     const lastRegister = src.lastIndexOf('registerInitialStateTrim(');
-    const appImport = src.indexOf("await import('@koehler8/cms/app')");
+    const appImport = src.indexOf("import('@koehler8/cms/app')");
     expect(lastRegister).toBeGreaterThan(-1);
     expect(appImport).toBeGreaterThan(-1);
     expect(lastRegister).toBeLessThan(appImport);

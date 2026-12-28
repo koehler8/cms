@@ -95,6 +95,21 @@ version its render loop was copied from.
 | `extensions` | `[]` | Extension package names to register |
 | `initialStateTrims` | `[]` | Module paths exporting a hydration-payload trim hook (see below) |
 
+## Styles in the page
+
+A prerendered page brings the style rules it uses, so it can be painted as soon
+as its HTML is there. The full stylesheets load without holding the page back
+and take over before the app starts. A theme's `@import` of Google Fonts is
+replaced at build time with the font rules it points to; the font files
+themselves still come from Google. There is nothing to set up.
+
+`"inlineStyles": false` in `site.json` goes back to stylesheet links that load
+first. Use it when a page needs a style that depends on something the build
+cannot see: rules are chosen by the names in the page's HTML and embedded data,
+so a class that only a script from outside the site adds before the app starts
+arrives with the full stylesheet, a moment later. Use it also when the site is
+served with a Content-Security-Policy that forbids inline styles.
+
 ## Hydration payload
 
 Each prerendered page embeds the config it needs as `window.__INITIAL_STATE__`
@@ -105,12 +120,11 @@ page weight, so there are two levers.
 ### `site.trimInitialState` (default: on)
 
 Embeds only the current page's entry from `config.pages` rather than every
-page's, and marks the result `pagesPartial`. After hydration the full config is
-fetched once in the background — deferred to `requestIdleCallback`, since the
-current page has already rendered identically and the full config only matters
-once the reader navigates. If that fetch fails, the page stays as it is and the
-next navigation tries again; a navigation that cannot get its config loads the
-page from the server.
+page's, and marks the result `pagesPartial`. The full config is one file per
+locale, fetched once in the background: when the page has loaded and the browser
+is idle, or as soon as the visitor reaches for a link to another page. If that
+fetch fails, the page stays as it is and the next navigation tries again; a
+navigation that cannot get its config loads the page from the server.
 
 Set it to `false` to embed the whole config. That flag is the single, complete
 rollback for everything in this section.

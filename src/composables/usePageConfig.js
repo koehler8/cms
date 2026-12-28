@@ -21,7 +21,7 @@ function normalizePath(value) {
 
 // Run a callback when the browser is next idle, falling back to a timeout on
 // engines without requestIdleCallback (Safari before 16.4). Used to move the
-// background config reload off the critical path — see hydrateFromSyncCache.
+// background config reload off the critical path — see whenQuiet.
 function whenIdle(fn, timeout = 4000) {
   if (typeof window === 'undefined') return () => {};
   if (typeof window.requestIdleCallback === 'function') {
@@ -30,6 +30,36 @@ function whenIdle(fn, timeout = 4000) {
   }
   const handle = setTimeout(fn, 1);
   return () => clearTimeout(handle);
+}
+
+// Events that announce a click on a link a moment before it comes.
+const LINK_INTENT_EVENTS = ['pointerover', 'touchstart', 'focusin'];
+
+// Run a callback once the page has finished loading and the browser is idle, or
+// as soon as the visitor reaches for a link to another page of this site. The
+// rest of the site's text is only needed for that next page, so it must not
+// compete with this page's own pictures and scripts.
+function whenQuiet(fn) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return () => {};
+  let cancelIdle = () => {};
+  const waitForIdle = () => { cancelIdle = whenIdle(run); };
+  const onIntent = (event) => {
+    const link = event.target?.closest?.('a[href]');
+    if (link && link.origin === window.location.origin && link.pathname !== window.location.pathname) run();
+  };
+  function stop() {
+    cancelIdle();
+    window.removeEventListener('load', waitForIdle);
+    LINK_INTENT_EVENTS.forEach((type) => document.removeEventListener(type, onIntent, { capture: true }));
+  }
+  function run() {
+    stop();
+    fn();
+  }
+  LINK_INTENT_EVENTS.forEach((type) => document.addEventListener(type, onIntent, { capture: true, passive: true }));
+  if (document.readyState === 'complete') waitForIdle();
+  else window.addEventListener('load', waitForIdle, { once: true });
+  return stop;
 }
 
 // A load that starts this soon after a reload may not reload again if it fails.
@@ -356,7 +386,7 @@ export function usePageConfig({ pageId, pagePath, locale, onPageLoaded } = {}) {
       if (reloadIsUrgent) {
         syncPage({ soft: true });
       } else {
-        cancelIdleReload = whenIdle(() => { syncPage({ soft: true }); });
+        cancelIdleReload = whenQuiet(() => { syncPage({ soft: true }); });
       }
     }
     return true;

@@ -13,7 +13,7 @@ import { installContactClicks } from './utils/contactClicks.js';
 import { persistAttributionFromLocation } from './utils/trackingContext.js';
 import { applyThemeVariables } from './themes/themeManager.js';
 import { setActiveThemeKey } from './utils/themeColors.js';
-import { ensureSiteStylesLoaded } from './utils/siteStyles.js';
+import { ensureSiteStylesLoaded, pageStylesComplete } from './utils/siteStyles.js';
 import { runExtensionSetups } from './extensions/extensionLoader.js';
 
 const normalizeThemeKey = (value) => {
@@ -110,6 +110,17 @@ export function createCmsApp() {
       }
 
       applyRouterGuards(router);
+
+      // A full stylesheet is missing, most often because a deploy removed it
+      // after this page was served. The page on screen brought its own rules, but
+      // they do not cover another page: that one is loaded from the server.
+      if (isClient && !pageStylesComplete()) {
+        router.beforeEach((to, from) => {
+          if (!from.matched.length || to.path === from.path) return true;
+          window.location.assign(router.resolve(to.fullPath).href);
+          return false;
+        });
+      }
 
       const pickLocaleParam = (value) => {
         if (Array.isArray(value)) {
