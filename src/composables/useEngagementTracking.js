@@ -1,6 +1,12 @@
 import { onMounted, onBeforeUnmount } from 'vue';
 import { trackEvent } from '../utils/analytics.js';
 
+// A component that moves the page by itself, like a guided tour, sets this on
+// <html> for as long as it does. What moves meanwhile is not the visitor's
+// scrolling and sends no scroll depth. (An attribute, so that such a component
+// needs nothing from this package.)
+export const SELF_SCROLLING = 'data-cms-self-scrolling';
+
 export function useEngagementTracking(options = {}) {
   const isClient = typeof window !== 'undefined' && !import.meta.env.SSR;
   if (!isClient) {
@@ -118,6 +124,7 @@ export function useEngagementTracking(options = {}) {
       // The visitor has moved on: this was the page before.
       if (path !== window.location.pathname) return;
       startPageView();
+      if (document.documentElement.hasAttribute(SELF_SCROLLING)) return;
       if (movedDown) evaluateScrollDepth(scrollTop, docHeight);
     });
   }

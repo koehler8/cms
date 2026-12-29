@@ -5,7 +5,7 @@ import { mount } from '@vue/test-utils';
 const trackEvent = vi.hoisted(() => vi.fn());
 vi.mock('../../src/utils/analytics.js', () => ({ trackEvent }));
 
-import { useEngagementTracking } from '../../src/composables/useEngagementTracking.js';
+import { SELF_SCROLLING, useEngagementTracking } from '../../src/composables/useEngagementTracking.js';
 
 const VIEWPORT = 800;
 let pageHeight;
@@ -56,6 +56,7 @@ describe('useEngagementTracking — scroll depth', () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     window.history.replaceState(null, '', '/');
+    document.documentElement.removeAttribute(SELF_SCROLLING);
   });
 
   it('sends nothing when a page opens, is reset, resized or reports position 0', () => {
@@ -97,6 +98,19 @@ describe('useEngagementTracking — scroll depth', () => {
     scrollTo(400);
 
     expect(depths()).toEqual([25]);
+  });
+
+  it('does not count a page that moves by itself, only the visitor scrolling after it', () => {
+    open();
+    document.documentElement.setAttribute(SELF_SCROLLING, '');
+    scrollTo(1000);
+    scrollTo(2000); // 2800 of 4000
+    document.documentElement.removeAttribute(SELF_SCROLLING);
+    scrollTo(1900);
+    expect(depths()).toEqual([]);
+
+    scrollTo(2100); // 2900 of 4000
+    expect(depths()).toEqual([25, 50]);
   });
 
   it('starts over on another page, at the first scroll there', () => {
