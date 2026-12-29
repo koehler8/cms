@@ -310,10 +310,15 @@ not-yet-answered consent state is treated is configurable:
 { "analytics.consentMode": "opt-in" }
 ```
 
-- `"opt-out"` (default) — analytics load while consent is pending and stop if
-  the visitor declines. Common US posture.
+- `"opt-out"` (default) — analytics load while consent is pending and stop at
+  once if the visitor declines. Common US posture.
 - `"opt-in"` — analytics stay off until the visitor explicitly accepts.
   Use this for sites with EU/EEA audiences (GDPR / ePrivacy).
+
+Scroll depth (`engagement_scroll_depth`) counts the visitor's own scrolling. A
+component that moves the page by itself, like a guided tour, sets
+`data-cms-self-scrolling` on `<html>` for as long as it does, and removes it as
+soon as the visitor takes over.
 
 ## Themes
 

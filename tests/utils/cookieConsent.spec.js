@@ -156,4 +156,81 @@ describe('cookieConsent', () => {
       expect(shouldEnableAnalytics()).toBe(true);
     });
   });
+
+  describe('declining while the page is open', () => {
+    const ID = 'G-TEST123456';
+    const FLAG = `ga-disable-${ID}`;
+    const scripts = () => document.head.querySelectorAll('script[src*="googletagmanager"]').length;
+    let consent;
+    let home;
+
+    // A fresh copy each time: the module remembers what this page has loaded.
+    beforeEach(async () => {
+      window.happyDOM.settings.handleDisabledFileLoadingAsSuccess = true; // nothing is fetched
+      home = window.location.href;
+      window.happyDOM.setURL('https://example.com/'); // analytics load on public addresses only
+      vi.useFakeTimers();
+      vi.resetModules();
+      consent = await import('../../src/utils/cookieConsent.js');
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      document.head.querySelectorAll('script[src*="googletagmanager"]').forEach((s) => s.remove());
+      delete window[FLAG];
+      delete window.gtag;
+      delete window.dataLayer;
+      window.happyDOM.setURL(home);
+    });
+
+    it('turns running analytics off, and accepting turns it back on', () => {
+      consent.loadGoogleAnalytics(ID);
+      expect(window[FLAG]).toBeUndefined();
+      consent.declineConsent();
+      expect(window[FLAG]).toBe(true);
+      consent.acceptConsent();
+      expect(window[FLAG]).toBe(false);
+    });
+
+    it('cancels a load that is still waiting; accepting later starts it', async () => {
+      const waiting = consent.scheduleAnalyticsLoad(ID);
+      consent.declineConsent();
+      await vi.runAllTimersAsync();
+      await waiting;
+      expect(scripts()).toBe(0);
+      expect(window[FLAG]).toBe(true);
+
+      consent.acceptConsent();
+      consent.scheduleAnalyticsLoad(ID);
+      await vi.runAllTimersAsync();
+      expect(scripts()).toBe(1);
+      expect(window[FLAG]).toBe(false);
+    });
+
+    it('stops sending even when the browser cannot store the choice', async () => {
+      const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new Error('blocked');
+      });
+      const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      consent.scheduleAnalyticsLoad(ID);
+      consent.declineConsent();
+      await vi.runAllTimersAsync();
+      expect(window[FLAG]).toBe(true);
+      blocked.mockRestore();
+      warned.mockRestore();
+    });
+
+    it('never clears a flag the site set itself', () => {
+      window[FLAG] = true;
+      consent.loadGoogleAnalytics(ID);
+      consent.declineConsent();
+      consent.acceptConsent();
+      expect(window[FLAG]).toBe(true);
+    });
+
+    it('sets no flag on a site without analytics', () => {
+      consent.declineConsent();
+      expect(Object.keys(window).filter((key) => key.startsWith('ga-disable'))).toEqual([]);
+    });
+  });
 });
