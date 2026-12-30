@@ -15,6 +15,7 @@ import { applyThemeVariables } from './themes/themeManager.js';
 import { setActiveThemeKey } from './utils/themeColors.js';
 import { ensureSiteStylesLoaded, pageStylesComplete } from './utils/siteStyles.js';
 import { runExtensionSetups } from './extensions/extensionLoader.js';
+import { loadPageComponents } from './composables/useComponentResolver.js';
 
 const normalizeThemeKey = (value) => {
   if (typeof value !== 'string') return '';
@@ -272,6 +273,15 @@ export function createCmsApp() {
       }
 
       await runExtensionSetups({ app, router, pinia, siteData, isClient });
+
+      // Mounting empties #app and renders the page again (vite-ssg does not
+      // hydrate here), so whatever the first render leaves out vanishes from
+      // the screen. Extension components are the only ones not in the bundle:
+      // the prerendered page stays until this page's are loaded.
+      const route = extractCurrentRoute();
+      const isHome = route?.name === 'Home' || route?.name === 'HomeLocale';
+      const pageId = (isHome && siteData?.pages?.home ? 'home' : resolveCurrentPageId(siteData, route)) || '404';
+      await loadPageComponents(siteData?.pages?.[pageId]?.components);
     }
   );
 }

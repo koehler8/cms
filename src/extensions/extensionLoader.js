@@ -497,6 +497,31 @@ export function getExtensionContentDefaults(slug, configKey) {
 }
 
 /**
+ * Load an extension component's module ahead of its first render. Once loaded,
+ * it renders in the same pass as everything around it instead of a tick or a
+ * download later. Resolves to false, never rejects, when the module can't be
+ * loaded; the render then reports it.
+ *
+ * @param {string} name - Component name as registered
+ * @param {string} [source] - Extension slug, when the page names one
+ */
+export async function loadExtensionComponent(name, source) {
+  const definition = source
+    ? extensionComponentRegistryBySource[`${source}:${name}`]
+    : extensionComponentRegistry[name];
+  // Vue's own handle on a defineAsyncComponent wrapper; loading through it is
+  // what makes the wrapper render the component directly.
+  const load = definition?.component?.__asyncLoader;
+  if (typeof load !== 'function') return Boolean(definition);
+  try {
+    await load();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Run setup functions registered by external extensions.
  *
  * Called once during app initialisation (inside the ViteSSG callback) after
