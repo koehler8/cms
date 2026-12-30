@@ -351,7 +351,7 @@ The manifest JSON Schema ships with the package — point your editor or JSON-sc
 
 | Component | Description |
 |-----------|-------------|
-| `Header` | Site header with navigation |
+| `Header` | Site header with navigation. On a site with several languages, translate the language button's screen-reader label with `content.header.languageButtonLabel` in each `shared.json` (default: `Change language`) |
 | `Footer` / `FooterMinimal` | Full and minimal footer variants |
 | `Hero` | Hero banner section |
 | `About` / `AboutValue` | About and value proposition sections |

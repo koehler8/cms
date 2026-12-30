@@ -117,14 +117,14 @@
                 type="button"
                 aria-controls="languages-dropdown-2"
                 :aria-expanded="isLangOpen ? 'true' : 'false'"
-                aria-label="Change language"
+                :aria-label="`${currentLocaleCode} – ${languageButtonLabel}`"
                 @click="toggleLocaleMenu"
               >
                 <span class="locale-flag" aria-hidden="true">
                   {{ localeEmojis[(currentLocale || 'en').toLowerCase()] || '🌐' }}
                 </span>
                 <span class="locale-label">
-                  {{ (currentLocale || 'en').toUpperCase() }}
+                  {{ currentLocaleCode }}
                 </span>
                 <svg class="locale-toggle__icon" viewBox="0 0 16 16" aria-hidden="true" width="16" height="16">
                   <path
@@ -184,6 +184,7 @@ const isLangOpen = ref(false);
 const isNavOpen = ref(false);
 const isHeaderCompact = ref(false);
 const currentLocale = ref('');
+const currentLocaleCode = computed(() => (currentLocale.value || 'en').toUpperCase());
 const availableLocales = computed(() => siteLocales.map((code) => code.trim()).filter(Boolean));
 
 // Switching language keeps the visitor on the SAME page rather than bouncing
@@ -425,7 +426,7 @@ const updateLocaleMenuPosition = () => {
 
   const siteName = computed(() => injectedSiteData.value?.site?.title || '');
 
-  // Header content (merged from shared.json + per-page overrides). Three
+  // Header content (merged from shared.json + per-page overrides). Four
   // optional knobs sites can use to customise the bundled Header without
   // wrapping it in a parent component:
   //   - content.header.logoText  → text shown in place of the site title
@@ -434,6 +435,11 @@ const updateLocaleMenuPosition = () => {
   //                                 asset resolution)
   //   - content.header.navItems  → array of { text, href, target? } to
   //                                 render as a top-level nav menu
+  //   - content.header.languageButtonLabel
+  //                              → what the language button does, for screen
+  //                                 readers, in the page's language. The code
+  //                                 on the button always comes first, so the
+  //                                 name holds the visible text (WCAG 2.5.3)
   const headerContent = computed(() => {
     const fromPage = pageContent.value?.header;
     if (fromPage && typeof fromPage === 'object') return fromPage;
@@ -453,6 +459,10 @@ const updateLocaleMenuPosition = () => {
     // returns '' when the asset doesn't exist; we treat that as "no image"
     // and the template renders the text fallback instead of a broken <img>.
     return resolveAsset('img/logo.png') || '';
+  });
+  const languageButtonLabel = computed(() => {
+    const label = headerContent.value?.languageButtonLabel;
+    return typeof label === 'string' && label.trim() ? label.trim() : 'Change language';
   });
   const navItems = computed(() => {
     const items = headerContent.value?.navItems;
