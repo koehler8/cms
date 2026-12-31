@@ -1,5 +1,10 @@
 import { computed } from 'vue';
-import { extensionComponentDefinitionsBySource, extensionComponentSources, getExtensionContentDefaults } from '../extensions/extensionLoader.js';
+import {
+  extensionComponentDefinitionsBySource,
+  extensionComponentSources,
+  getExtensionContentDefaults,
+  loadExtensionComponent,
+} from '../extensions/extensionLoader.js';
 import { getSiteComponent } from '../utils/componentRegistry.js';
 import { APP_VERSION } from '../utils/appInfo.js';
 import { satisfiesMinVersion } from '../utils/semver.js';
@@ -33,33 +38,56 @@ const resolveExtensionDefinition = (name, sourceSlug) => {
   return extensionDefinitionsBySource[sourceKey] || null;
 };
 
+// One entry of a page's `components[]`: a name, or an object with a name.
+function readComponentEntry(entry) {
+  const isObject = Boolean(entry) && typeof entry === 'object';
+  let name = '';
+  let source;
+  if (isObject) {
+    name = typeof entry.name === 'string' ? entry.name : '';
+    source = typeof entry.source === 'string' ? entry.source : undefined;
+  } else if (typeof entry === 'string') {
+    name = entry;
+  }
+
+  // Source-qualified string syntax ("site:Name", "slug:Name") — same
+  // meaning as a { name, source } object entry. Component names can
+  // never contain a colon (^[A-Z][A-Za-z0-9]+$), so the split is safe.
+  if (!source && name.includes(':')) {
+    const splitAt = name.indexOf(':');
+    source = name.slice(0, splitAt);
+    name = name.slice(splitAt + 1);
+  }
+
+  return {
+    name,
+    source,
+    enabled: !isObject || entry.enabled !== false,
+    configKey: isObject && typeof entry.configKey === 'string' ? entry.configKey : undefined,
+  };
+}
+
+/**
+ * Load the extension components a page lists, so that its first render is
+ * complete. Site and bundled components are already in the bundle.
+ */
+export async function loadPageComponents(entries) {
+  if (!Array.isArray(entries)) return;
+  await Promise.all(entries.map((entry) => {
+    const { name, source, enabled } = readComponentEntry(entry);
+    const slug = normalizeSourceKey(source);
+    if (!enabled || !name || slug === SITE_SOURCE) return null;
+    if (!slug && getSiteComponent(name)) return null;
+    return loadExtensionComponent(name, slug);
+  }));
+}
+
 export function useComponentResolver({ componentKeys, pageContent, currentPage, registry }) {
   const loadedComponents = computed(() => {
     const pageKey = normalizePageKey(currentPage.value.id);
     return componentKeys.value
       .map((entry, index) => {
-        let name = '';
-        let enabled = true;
-        let configKey;
-        let source;
-
-        if (entry && typeof entry === 'object') {
-          name = typeof entry.name === 'string' ? entry.name : '';
-          enabled = entry.enabled !== false;
-          configKey = typeof entry.configKey === 'string' ? entry.configKey : undefined;
-          source = typeof entry.source === 'string' ? entry.source : undefined;
-        } else if (typeof entry === 'string') {
-          name = entry;
-        }
-
-        // Source-qualified string syntax ("site:Name", "slug:Name") — same
-        // meaning as a { name, source } object entry. Component names can
-        // never contain a colon (^[A-Z][A-Za-z0-9]+$), so the split is safe.
-        if (!source && name.includes(':')) {
-          const splitAt = name.indexOf(':');
-          source = name.slice(0, splitAt);
-          name = name.slice(splitAt + 1);
-        }
+        const { name, source, enabled, configKey } = readComponentEntry(entry);
 
         if (!enabled) return null;
 
