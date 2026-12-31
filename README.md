@@ -1,9 +1,20 @@
-# Vertex CMS
+<h1>
+  <a href="https://vertexcms.io/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/koehler8/cms/main/.github/brand/logo-on-dark.svg">
+      <img src="https://raw.githubusercontent.com/koehler8/cms/main/.github/brand/logo-on-light.svg" alt="Vertex CMS: Make your point" width="380">
+    </picture>
+  </a>
+</h1>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![npm](https://img.shields.io/badge/npm-registry.npmjs.org-brightgreen)](https://www.npmjs.com/package/@koehler8/cms)
+**Lightweight, simple, effective. Everything a content site needs, and nothing else.**
 
-Vertex CMS is a lightweight, config-driven Vue 3 framework with theming, extensions, and SSG support.
+Vertex CMS is a config-driven Vue 3 framework for content sites. Describe pages as JSON and get a pre-rendered static site, with themes, extensions, 15 languages, search metadata and responsive images built in.
+
+**[vertexcms.io](https://vertexcms.io/)** · [Docs](https://vertexcms.io/docs/) · [Quickstart](https://vertexcms.io/#quickstart)
+
+[![npm](https://img.shields.io/npm/v/%40koehler8%2Fcms?label=npm&color=14506c)](https://www.npmjs.com/package/@koehler8/cms)
+[![License: MIT](https://img.shields.io/badge/license-MIT-ad2a1f)](LICENSE)
 
 ## Accessibility
 
@@ -12,6 +23,19 @@ Vertex CMS targets **[WCAG 2.2 Level AA](https://www.w3.org/WAI/WCAG22/quickref/
 When extending or theming, **don't regress AA**. See the "Accessibility" section of [CLAUDE.md](CLAUDE.md#accessibility-wcag-22-level-aa--hard-requirement) for the requirements, the token naming conventions for safe colors, and the audit checklist to run when changing palette/markup/CSS.
 
 ## Quick Start
+
+A site in four commands:
+
+```bash
+npx -p @koehler8/cms cms-create-site my-site
+cd site-my-site && npm install
+npm run dev
+npm run build:ssg
+```
+
+The first makes a folder called `site-my-site/`. `npm run dev` shows the site as you edit it, and `npm run build:ssg` builds the finished site into `dist/`.
+
+Or set it up by hand:
 
 ### 1. Create a site repo
 
@@ -31,12 +55,6 @@ my-site/
   .env
   package.json
   vite.config.js
-```
-
-Or scaffold all of it in one step:
-
-```bash
-npx --package @koehler8/cms@^1.0.0 cms-create-site my-site
 ```
 
 ### 2. Install
@@ -422,8 +440,12 @@ Tests live in `tests/` mirroring the source structure (`tests/utils/`, `tests/co
 ## CLI Commands
 
 ```bash
-# Scaffold a new site / theme / extension
-npx cms-create-site my-site
+# Make a new site, from any folder (creates site-my-site/)
+npx -p @koehler8/cms cms-create-site my-site
+
+# Everything below runs inside a site that has @koehler8/cms installed
+
+# Add a theme or an extension of the site's own
 npx cms-create-theme my-theme
 npx cms-create-extension my-extension
 
