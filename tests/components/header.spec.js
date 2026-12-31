@@ -12,7 +12,11 @@ vi.mock('vue-router', async () => {
 vi.mock('../../src/utils/assetResolver.js', () => ({ resolveAsset: () => '' }));
 vi.mock('../../src/utils/analytics.js', () => ({ trackEvent: vi.fn() }));
 vi.mock('../../src/extensions/extensionLoader.js', () => ({ getExtensionComponent: () => null }));
-vi.mock('../../src/utils/loadConfig.js', () => ({ availableLocales: ['en'], baseLocale: 'en' }));
+const locales = vi.hoisted(() => ({ available: ['en'] }));
+vi.mock('../../src/utils/loadConfig.js', () => ({
+  get availableLocales() { return locales.available; },
+  baseLocale: 'en',
+}));
 vi.mock('../../src/utils/webStorage.js', () => ({
   readStoredLocale: () => 'en',
   writeStoredLocale: vi.fn(),
@@ -27,14 +31,14 @@ const NAV_ITEMS = [
   { text: 'GitHub', href: 'https://github.com/example', target: '_blank' },
 ];
 
-function mountHeader({ navItems = NAV_ITEMS, slots = {} } = {}) {
+function mountHeader({ navItems = NAV_ITEMS, slots = {}, pageHeader } = {}) {
   return mount(Header, {
     attachTo: document.body,
     slots,
     global: {
       provide: {
         siteData: ref({ site: { title: 'Example' }, header: { navItems } }),
-        pageContent: ref({}),
+        pageContent: ref(pageHeader ? { header: pageHeader } : {}),
       },
     },
   });
@@ -48,6 +52,8 @@ let wrapper;
 
 beforeEach(() => {
   route.path = '/';
+  route.params = {};
+  locales.available = ['en'];
   setViewportWidth(375);
 });
 
@@ -204,5 +210,43 @@ describe('Header — keyboard order of the mobile menu', () => {
     await toggle.trigger('focusout', { relatedTarget: link.element });
     await link.trigger('focusout', { relatedTarget: toggle.element });
     expect(toggle.attributes('aria-expanded')).toBe('true');
+  });
+});
+
+describe('Header — name of the language button (WCAG 2.5.3)', () => {
+  const languageButton = () => wrapper.get('.locale-toggle');
+  const visibleCode = () => languageButton().get('.locale-label').text();
+
+  beforeEach(() => {
+    locales.available = ['de', 'en'];
+  });
+
+  it('starts with the code shown on the button', async () => {
+    wrapper = mountHeader();
+    await nextTick();
+    expect(visibleCode()).toBe('EN');
+    expect(languageButton().attributes('aria-label')).toBe('EN – Change language');
+  });
+
+  it('uses the words the site gives, and still adds the code', async () => {
+    route.params = { locale: 'de' };
+    wrapper = mountHeader({ pageHeader: { languageButtonLabel: ' Sprache ändern ' } });
+    await nextTick();
+    expect(visibleCode()).toBe('DE');
+    expect(languageButton().attributes('aria-label')).toBe('DE – Sprache ändern');
+  });
+
+  it('follows the code when the visitor moves to another language', async () => {
+    wrapper = mountHeader();
+    route.params = { locale: 'de' };
+    await nextTick();
+    expect(visibleCode()).toBe('DE');
+    expect(languageButton().attributes('aria-label')).toBe('DE – Change language');
+  });
+
+  it.each([[''], ['  '], [42]])('keeps the default words when the site gives %j', async (languageButtonLabel) => {
+    wrapper = mountHeader({ pageHeader: { languageButtonLabel } });
+    await nextTick();
+    expect(languageButton().attributes('aria-label')).toBe('EN – Change language');
   });
 });
