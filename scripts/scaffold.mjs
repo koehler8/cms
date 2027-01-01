@@ -55,8 +55,12 @@ async function pathExists(p) {
 
 // Files in the template tree that should never be copied into the
 // scaffolded output (OS junk, editor artifacts). Dotfiles in general
-// ARE copied — site templates need .nvmrc, .gitignore, .env.example.
+// ARE copied — site templates need .nvmrc, .env.example.
 const TEMPLATE_SKIP = new Set(['.DS_Store', 'Thumbs.db', '.git']);
+
+// npm leaves a file named .gitignore out of the published package, so the
+// template is stored under another name and written out under its real one.
+const TEMPLATE_RENAME = new Map([['_gitignore', '.gitignore']]);
 
 async function collectTemplateFiles(dir) {
   const out = [];
@@ -150,7 +154,8 @@ export async function runScaffold({ kind, argv, cwd = process.cwd(), frameworkRo
   await mkdir(targetDir, { recursive: true });
   for (const file of files) {
     const rel = path.relative(templateDir, file);
-    const outPath = path.join(targetDir, rel);
+    const name = path.basename(rel);
+    const outPath = path.join(targetDir, path.dirname(rel), TEMPLATE_RENAME.get(name) ?? name);
     await mkdir(path.dirname(outPath), { recursive: true });
     const raw = await readFile(file, 'utf8');
     await writeFile(outPath, applySubstitutions(raw, subs));
