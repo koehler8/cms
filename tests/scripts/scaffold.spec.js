@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, rm, readFile, stat } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, readdir, readFile, stat, copyFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runScaffold } from '../../scripts/scaffold.mjs';
@@ -30,6 +31,25 @@ beforeEach(async () => {
 afterEach(async () => {
   await rm(TMP_PARENT, { recursive: true, force: true });
 });
+
+// The paths `npm publish` would put in the tarball. The source tree is not the
+// package: npm leaves some files out whatever `files` says (`.gitignore` is one).
+function packedFiles() {
+  const out = execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
+    cwd: PROJECT_ROOT,
+    encoding: 'utf8',
+    env: { ...process.env, npm_config_update_notifier: 'false' },
+  });
+  return Object.values(JSON.parse(out))[0].files.map((file) => file.path);
+}
+
+async function listFiles(dir) {
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(dir, path.join(entry.parentPath ?? entry.path, entry.name)))
+    .sort();
+}
 
 describe('runScaffold (theme)', () => {
   it('creates the canonical theme files under themes/<slug>/', async () => {
@@ -167,10 +187,47 @@ describe('runScaffold (site)', () => {
       'site/content/en/shared.json',
       'site/content/en/pages/home.json',
       'site/style.css',
+      'site/assets/img/.gitkeep',
+      'site/components/.gitkeep',
     ]) {
       const stats = await stat(path.join(dir, file));
       expect(stats.isFile()).toBe(true);
     }
+    // The template's packable name for the ignore file must not reach the site.
+    expect(await listFiles(dir)).not.toContain('_gitignore');
+  });
+
+  it('gives a site scaffolded from the published files its .gitignore', async () => {
+    const packed = packedFiles();
+    expect(packed).toContain('templates/scaffolds/site/_gitignore');
+
+    const packageDir = path.join(tempDir, 'package');
+    for (const file of packed) {
+      const target = path.join(packageDir, file);
+      await mkdir(path.dirname(target), { recursive: true });
+      await copyFile(path.join(PROJECT_ROOT, file), target);
+    }
+
+    const published = await runScaffold({
+      kind: 'site', argv: ['demo'], cwd: tempDir, frameworkRoot: packageDir,
+    });
+    expect(published.ok).toBe(true);
+    const dir = path.join(tempDir, 'site-demo');
+    const files = await listFiles(dir);
+    expect(files).toContain('.gitignore');
+    expect(files).not.toContain('_gitignore');
+
+    const ignored = (await readFile(path.join(dir, '.gitignore'), 'utf8')).split(/\r?\n/);
+    for (const entry of ['node_modules/', 'dist/', '.env']) {
+      expect(ignored).toContain(entry);
+    }
+
+    // Nothing else is lost between the repo and the package either.
+    const source = await runScaffold({
+      kind: 'site', argv: ['demo', '--out', 'from-source'], cwd: tempDir,
+    });
+    expect(source.ok).toBe(true);
+    expect(files).toEqual(await listFiles(path.join(tempDir, 'from-source')));
   });
 
   it('uses @koehler8/site-<slug> for the package name and applies display-name substitution', async () => {
